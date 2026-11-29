@@ -1,0 +1,211 @@
+// Command esp-manager-server is a ready-made Update Server for EspManager devices.
+//
+//	esp-manager-server [serve]        run the server, configured by environment variables
+//	esp-manager-server hash-password  read a password and print its argon2id hash
+//	esp-manager-server healthcheck    exit 0 when the running server answers /healthz
+//	esp-manager-server version        print the version
+package main
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	"golang.org/x/term"
+
+	"github.com/richarddeweerd/esp-manager-server/internal/config"
+	"github.com/richarddeweerd/esp-manager-server/internal/password"
+	"github.com/richarddeweerd/esp-manager-server/internal/server"
+	"github.com/richarddeweerd/esp-manager-server/internal/store"
+)
+
+// version is set at build time with -ldflags "-X main.version=…".
+var version = "dev"
+
+const usage = `usage: esp-manager-server [command]
+
+commands:
+  serve          run the server (the default), configured by environment variables
+  hash-password  read a password from standard input and print its argon2id hash,
+                 for ADMIN_PASSWORD_HASH
+  healthcheck    exit 0 when the server on this machine answers /healthz
+  version        print the version
+`
+
+// Exit codes.
+const (
+	exitOK     = 0
+	exitFailed = 1
+	exitUsage  = 2
+	exitConfig = 3
+)
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	os.Exit(run(ctx, os.Args[1:], env{
+		stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr,
+		getenv: os.LookupEnv, readFile: os.ReadFile,
+	}))
+}
+
+// env is what a command may use from the outside world, so tests can replace it.
+type env struct {
+	stdin          io.Reader
+	stdout, stderr io.Writer
+	getenv         config.Getenv
+	readFile       config.ReadFile
+	// ready, when set, gets the address the server listens on.
+	ready func(addr net.Addr)
+}
+
+func run(ctx context.Context, args []string, e env) int {
+	cmd := "serve"
+	if len(args) > 0 {
+		cmd = args[0]
+	}
+	if len(args) > 1 {
+		fmt.Fprint(e.stderr, usage)
+		return exitUsage
+	}
+	switch cmd {
+	case "serve":
+		return serve(ctx, e)
+	case "hash-password":
+		return hashPassword(e)
+	case "healthcheck":
+		return healthcheck(ctx, e)
+	case "version":
+		fmt.Fprintln(e.stdout, "esp-manager-server", version)
+		return exitOK
+	case "help", "-h", "-help", "--help":
+		fmt.Fprint(e.stdout, usage)
+		return exitOK
+	}
+	fmt.Fprintf(e.stderr, "unknown command %q\n\n%s", cmd, usage)
+	return exitUsage
+}
+
+func serve(ctx context.Context, e env) int {
+	log := slog.New(slog.NewJSONHandler(e.stdout, nil))
+	cfg, err := config.Load(e.getenv, e.readFile)
+	if err != nil {
+		fmt.Fprintf(e.stderr, "esp-manager-server: %v\n", err)
+		return exitConfig
+	}
+	for _, dir := range []string{cfg.DataDir, filepath.Join(cfg.DataDir, "images"),
+		filepath.Join(cfg.DataDir, "acme")} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			fmt.Fprintf(e.stderr, "esp-manager-server: %v (is the volume at %s writable by user %d?)\n",
+				err, cfg.DataDir, os.Getuid())
+			return exitFailed
+		}
+	}
+	db, err := store.Open(ctx, filepath.Join(cfg.DataDir, "server.db"))
+	if err != nil {
+		fmt.Fprintf(e.stderr, "esp-manager-server: opening the database: %v\n", err)
+		return exitFailed
+	}
+	defer db.Close()
+	schema, _ := store.Version(ctx, db)
+
+	log.Info("starting", "version", version, "public_url", cfg.PublicURL.String(),
+		"tls_mode", string(cfg.TLSMode), "data_dir", cfg.DataDir, "schema_version", schema,
+		"local_login", cfg.LocalLogin(), "oidc_login", cfg.OIDC != nil)
+
+	err = server.New(cfg, db, log).Run(ctx, e.ready)
+	if err != nil && !errors.Is(err, http.ErrServerClosed) {
+		log.Error("stopped", "error", err.Error())
+		return exitFailed
+	}
+	log.Info("stopped")
+	return exitOK
+}
+
+const minPasswordLength = 12
+
+func hashPassword(e env) int {
+	var pw string
+	if f, ok := e.stdin.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
+		fmt.Fprint(e.stderr, "Password: ")
+		b, err := term.ReadPassword(int(f.Fd()))
+		fmt.Fprintln(e.stderr)
+		if err != nil {
+			fmt.Fprintf(e.stderr, "esp-manager-server: %v\n", err)
+			return exitFailed
+		}
+		fmt.Fprint(e.stderr, "Again: ")
+		again, err := term.ReadPassword(int(f.Fd()))
+		fmt.Fprintln(e.stderr)
+		if err != nil {
+			fmt.Fprintf(e.stderr, "esp-manager-server: %v\n", err)
+			return exitFailed
+		}
+		if string(again) != string(b) {
+			fmt.Fprintln(e.stderr, "esp-manager-server: the passwords differ")
+			return exitFailed
+		}
+		pw = string(b)
+	} else {
+		line, err := bufio.NewReader(e.stdin).ReadString('\n')
+		if err != nil && !errors.Is(err, io.EOF) {
+			fmt.Fprintf(e.stderr, "esp-manager-server: %v\n", err)
+			return exitFailed
+		}
+		pw = strings.TrimRight(line, "\r\n")
+	}
+	if len(pw) < minPasswordLength {
+		fmt.Fprintf(e.stderr, "esp-manager-server: the password must have at least %d characters\n",
+			minPasswordLength)
+		return exitFailed
+	}
+	h, err := password.New(pw)
+	if err != nil {
+		fmt.Fprintf(e.stderr, "esp-manager-server: %v\n", err)
+		return exitFailed
+	}
+	fmt.Fprintln(e.stdout, h.String())
+	return exitOK
+}
+
+// healthcheck asks the server on this machine for /healthz, for a container health check: the
+// image has no shell or curl.
+func healthcheck(ctx context.Context, e env) int {
+	addr := config.DefaultHTTPAddr
+	if v, ok := e.getenv("HTTP_ADDR"); ok && strings.TrimSpace(v) != "" {
+		addr = strings.TrimSpace(v)
+	}
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		fmt.Fprintf(e.stderr, "healthcheck: HTTP_ADDR %q: %v\n", addr, err)
+		return exitFailed
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "127.0.0.1"
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, "GET", "http://"+net.JoinHostPort(host, port)+"/healthz", nil)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		fmt.Fprintf(e.stderr, "healthcheck: %v\n", err)
+		return exitFailed
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		fmt.Fprintf(e.stderr, "healthcheck: %s\n", resp.Status)
+		return exitFailed
+	}
+	return exitOK
+}
