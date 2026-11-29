@@ -24,7 +24,7 @@ Devices running EspManager 0.7.0 or later, which sign the version and channel al
 
 ## Contributing
 
-Issues and pull requests are welcome. The project follows the conventions of [EspManager](https://github.com/richarddeweerd/esp-manager); a `CONTRIBUTING.md` follows with the first code.
+Issues and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers building, testing and the image.
 
 ## Licence
 
