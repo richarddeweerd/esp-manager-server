@@ -1,0 +1,9 @@
+{
+  "version": "2.0.0-beta.1+build.7",
+  "url": "https://example.com/a.bin",
+  "size": 500,
+  "sha256": "75590f93239a1f1a68f28281fa8c36c54f9b3e88a4a646f827cc0a319e6238e6",
+  "minimumVersion": "1.9.0-rc.2",
+  "manifestSignature": "MEUCIH72Y4TyG/gTceHDgDr5bAXa0+ZkXQoSZy1fgKSRIAsdAiEAlLTjUhkreNucd9rTDCAg3kef9D1Gh2ky/TjukD/qc/I=",
+  "signature": "MEUCIQDvuc2QfkWDrFKwN+k6EsBg6xrQaMbQL44HcLvUDKD6ngIgBftDhHRNxxF43+UFHMtMpXoQXzBvoYUongbYg+/mP5E="
+}

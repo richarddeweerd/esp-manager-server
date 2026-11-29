@@ -4,6 +4,14 @@
 //	esp-manager-server hash-password  read a password and print its argon2id hash
 //	esp-manager-server healthcheck    exit 0 when the running server answers /healthz
 //	esp-manager-server version        print the version
+//
+// and commands that change the data in DATA_DIR, for setting a server up before its admin
+// interface is used, or from scripts (docker exec … esp-manager-server add-product …):
+//
+//	add-product <name> <public-key.pem>
+//	set-device-token <product>            the token on standard input; empty removes it
+//	add-key <product> <name> [channel,…]  prints the new API key once
+//	revoke-key <id>
 package main
 
 import (
@@ -41,6 +49,18 @@ commands:
                  for ADMIN_PASSWORD_HASH
   healthcheck    exit 0 when the server on this machine answers /healthz
   version        print the version
+
+  add-product <name> <public-key.pem>
+                 add a product with the Public Key its Manifests are checked with
+  set-device-token <product>
+                 make devices send a token, read from standard input (empty removes it)
+  add-key <product> <name> [channel,…]
+                 make an upload API key for a product, optionally only some channels;
+                 it's printed once
+  revoke-key <id>
+                 stop an API key from working (the id is the part after espms_)
+
+These use DATA_DIR (default /data) and work while the server runs.
 `
 
 // Exit codes.
@@ -73,9 +93,13 @@ type env struct {
 func run(ctx context.Context, args []string, e env) int {
 	cmd := "serve"
 	if len(args) > 0 {
-		cmd = args[0]
+		cmd, args = args[0], args[1:]
 	}
-	if len(args) > 1 {
+	switch cmd {
+	case "add-product", "set-device-token", "add-key", "revoke-key":
+		return manage(ctx, cmd, args, e)
+	}
+	if len(args) > 0 {
 		fmt.Fprint(e.stderr, usage)
 		return exitUsage
 	}
@@ -112,6 +136,8 @@ func serve(ctx context.Context, e env) int {
 			return exitFailed
 		}
 	}
+	// Uploads that were being received when the server last stopped.
+	os.RemoveAll(filepath.Join(cfg.DataDir, "images", ".incoming"))
 	db, err := store.Open(ctx, filepath.Join(cfg.DataDir, "server.db"))
 	if err != nil {
 		fmt.Fprintf(e.stderr, "esp-manager-server: opening the database: %v\n", err)

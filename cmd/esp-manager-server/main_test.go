@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/richarddeweerd/esp-manager-server/internal/password"
+	"github.com/richarddeweerd/esp-manager-server/internal/store"
 )
 
 // syncBuffer is a bytes.Buffer that the server goroutine and the test can share.
@@ -165,5 +166,77 @@ func TestOtherCommands(t *testing.T) {
 	e, _, _ = testEnv(map[string]string{"TLS_MODE": "proxy", "HTTP_ADDR": "127.0.0.1:1"})
 	if code := run(context.Background(), []string{"healthcheck"}, e); code != exitFailed {
 		t.Errorf("healthcheck without a server: exit %d", code)
+	}
+}
+
+func TestManagementCommands(t *testing.T) {
+	dataDir := t.TempDir()
+	vars := map[string]string{"DATA_DIR": dataDir}
+	cmd := func(stdin string, args ...string) (int, string, string) {
+		e, stdout, stderr := testEnv(vars)
+		e.stdin = strings.NewReader(stdin)
+		code := run(context.Background(), args, e)
+		return code, stdout.String(), stderr.String()
+	}
+	key := filepath.Join("..", "..", "internal", "server", "testdata", "signed", "public.pem")
+
+	if code, out, errOut := cmd("", "add-product", "thermostat", key); code != exitOK || !strings.Contains(out, "added thermostat") {
+		t.Fatalf("add-product: %d %q %q", code, out, errOut)
+	}
+	if code, _, errOut := cmd("", "add-product", "thermostat", key); code != exitFailed || errOut == "" {
+		t.Errorf("adding it twice: %d", code)
+	}
+	if code, _, errOut := cmd("", "add-product", "admin", key); code != exitFailed || !strings.Contains(errOut, "server's own paths") {
+		t.Errorf("a reserved name: %d %q", code, errOut)
+	}
+	if code, _, errOut := cmd("", "add-product", "heater", "main.go"); code != exitFailed || !strings.Contains(errOut, "Public Key") {
+		t.Errorf("not a key: %d %q", code, errOut)
+	}
+
+	code, out, errOut := cmd("", "add-key", "thermostat", "gitlab ci", "beta,stable")
+	apiKey := strings.TrimSpace(out)
+	if code != exitOK || !strings.HasPrefix(apiKey, "espms_") {
+		t.Fatalf("add-key: %d %q %q", code, out, errOut)
+	}
+	if code, _, _ := cmd("", "add-key", "heater", "x"); code != exitFailed {
+		t.Errorf("a key for no product: %d", code)
+	}
+	if code, out, _ := cmd("short\n", "set-device-token", "thermostat"); code != exitFailed {
+		t.Errorf("a short token: %d %q", code, out)
+	}
+	if code, out, _ := cmd("a-long-device-token\n", "set-device-token", "thermostat"); code != exitOK || !strings.Contains(out, "now needs") {
+		t.Errorf("set-device-token: %d %q", code, out)
+	}
+
+	db, err := store.Open(context.Background(), filepath.Join(dataDir, "server.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	k, err := store.AuthenticateAPIKey(context.Background(), db, apiKey)
+	if err != nil || k.Product != "thermostat" || k.Name != "gitlab ci" || !k.Allows("beta") || k.Allows("nightly") {
+		t.Fatalf("the key: %+v %v", k, err)
+	}
+	p, _ := store.ProductByName(context.Background(), db, "thermostat")
+	if !p.RequiresToken() || !p.TokenMatches("a-long-device-token") {
+		t.Error("the device token isn't set")
+	}
+
+	if code, out, errOut := cmd("", "revoke-key", apiKey); code != exitOK || !strings.Contains(out, "revoked "+k.ID) {
+		t.Errorf("revoke-key: %d %q %q", code, out, errOut)
+	}
+	if _, err := store.AuthenticateAPIKey(context.Background(), db, apiKey); err == nil {
+		t.Error("the revoked key still works")
+	}
+	if code, _, _ := cmd("", "revoke-key", k.ID); code != exitFailed {
+		t.Error("revoking twice worked")
+	}
+	if code, _, _ := cmd("", "add-key", "thermostat"); code != exitUsage {
+		t.Error("add-key without a name")
+	}
+	var actions int
+	db.QueryRow(`SELECT count(*) FROM audit_log WHERE actor = 'command line'`).Scan(&actions)
+	if actions != 4 {
+		t.Errorf("%d audit entries, want 4 (product, key, token, revoke)", actions)
 	}
 }

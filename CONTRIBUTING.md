@@ -29,6 +29,29 @@ go run ./cmd/esp-manager-server
 
 `hash-password` asks for a password (at least 12 characters) and prints its argon2id hash. `PUBLIC_URL` must be `https://` even then, since that's what devices use; nothing checks that the address works until the server builds links from it.
 
+### Products, keys and uploads
+
+Until the admin interface exists, products and API keys are made with commands that work on `DATA_DIR`, also while the server runs:
+
+```bash
+go run ./cmd/esp-manager-server add-product thermostat public-key.pem
+go run ./cmd/esp-manager-server add-key thermostat "gitlab ci" beta,stable   # prints espms_…
+echo "$DEVICE_TOKEN" | go run ./cmd/esp-manager-server set-device-token thermostat   # optional
+```
+
+A release is uploaded with the files EspManager's `sign-firmware.py` writes, signed for the channel it goes on:
+
+```bash
+sign-firmware.py sign --key signing-key.pem --version 1.4.2 --channel beta firmware.bin
+curl --fail-with-body -H "Authorization: Bearer $KEY" \
+    -F channel=beta -F manifest=@beta.json -F image=@firmware.bin \
+    https://updates.example.com/api/v1/products/thermostat/releases
+```
+
+Promoting it to `stable` means signing the same image for `stable` and uploading just the Manifest (`-F channel=stable -F manifest=@stable.json`). A refused upload answers with a JSON `error` code (`manifest-invalid`, `unsigned`, `image-mismatch`, `image-missing`, `too-large`, `signature-invalid`, `version-exists`, `older-than-current`, …) and a `message` saying what to do.
+
+`internal/manifest` reads Manifests exactly as an EspManager device does and builds the same Signed Statement; its `testdata/` holds releases signed by `sign-firmware.py`, with the script that made them. Regenerate them when the library's statement changes.
+
 ### The image
 
 ```bash
@@ -40,8 +63,9 @@ builds the image without a Docker daemon: `tools/buildimage` puts the static `li
 
 ## Layout
 
-- `cmd/esp-manager-server/`: the command: `serve`, `hash-password`, `healthcheck`, `version`.
+- `cmd/esp-manager-server/`: the command: `serve`, `hash-password`, `healthcheck`, `version`, and the product and key commands.
 - `internal/config/`: the environment variables, checked all at once at start-up.
+- `internal/manifest/`: Manifests and SemVer read as the device reads them, the Signed Statement, signature checks.
 - `internal/password/`: argon2id hashes for the local break-glass account.
 - `internal/store/`: the SQLite database and its migrations, numbered SQL files in `migrations/`. A migration that has been released is never changed; add a new one.
 - `internal/server/`: the HTTP routes.

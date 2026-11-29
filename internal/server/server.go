@@ -34,6 +34,7 @@ func New(cfg *config.Config, db *sql.DB, log *slog.Logger) *Server {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.healthz)
 	s.deviceRoutes(mux)
+	s.uploadRoutes(mux)
 	s.handler = s.logRequests(headers(mux))
 	return s
 }

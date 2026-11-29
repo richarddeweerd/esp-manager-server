@@ -1,0 +1,10 @@
+espmgr-manifest-v1
+version:1.1.0
+size:900
+sha256:86ecff705cedf528f1b4fe1b506ff7e588c281f292aa08fed295d5ab690348b1
+channel:stable
+minimumVersion:1.0.0
+downgradeFrom:
+notes:73
+Fixes the display timeout.
+And «more» <b>&</b> "quoted" \ back — 😀

@@ -33,7 +33,7 @@ func newFixture(t *testing.T) *fixture {
 	s, _ := newServer(t)
 	s.cfg.DataDir = t.TempDir()
 	ctx := context.Background()
-	p, err := store.CreateProduct(ctx, s.db, "thermostat", "-----BEGIN PUBLIC KEY-----")
+	p, err := store.CreateProduct(ctx, s.db, "thermostat", testPublicKey(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +189,7 @@ func TestNotFound(t *testing.T) {
 
 func TestAnImageIsOnlyServedForItsOwnProduct(t *testing.T) {
 	f := newFixture(t)
-	other, err := store.CreateProduct(context.Background(), f.s.db, "heater", "key")
+	other, err := store.CreateProduct(context.Background(), f.s.db, "heater", testPublicKey(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,7 +302,17 @@ func TestProductNames(t *testing.T) {
 			t.Errorf("%q accepted", bad)
 		}
 	}
-	if _, err := store.CreateProduct(context.Background(), newFixture(t).s.db, "api", "key"); err == nil {
+	if _, err := store.CreateProduct(context.Background(), newFixture(t).s.db, "api", testPublicKey(t)); err == nil {
 		t.Error("a product called api was created")
 	}
+}
+
+// testPublicKey is the Public Key of EspManager's test-only signing key.
+func testPublicKey(t *testing.T) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("testdata", "signed", "public.pem"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }
