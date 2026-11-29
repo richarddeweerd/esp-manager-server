@@ -22,13 +22,18 @@ type Server struct {
 	db      *sql.DB
 	log     *slog.Logger
 	handler http.Handler
+
+	// Where TLS_MODE=acme listens: HTTPS, and plain HTTP for HTTP-01 challenges and redirects.
+	// Tests change them.
+	httpsAddr, challengeAddr string
 }
 
 // New returns a server for cfg, storing its data in db.
 func New(cfg *config.Config, db *sql.DB, log *slog.Logger) *Server {
-	s := &Server{cfg: cfg, db: db, log: log}
+	s := &Server{cfg: cfg, db: db, log: log, httpsAddr: ":443", challengeAddr: ":80"}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.healthz)
+	s.deviceRoutes(mux)
 	s.handler = s.logRequests(headers(mux))
 	return s
 }
@@ -37,10 +42,11 @@ func New(cfg *config.Config, db *sql.DB, log *slog.Logger) *Server {
 func (s *Server) Handler() http.Handler { return s.handler }
 
 // Run serves until ctx is done, then lets requests in flight finish for up to 10 seconds. When
-// ready isn't nil, it gets the address the server listens on.
+// ready isn't nil, it gets the address of the main listener: HTTP_ADDR in proxy mode, HTTPS in
+// acme mode.
 func (s *Server) Run(ctx context.Context, ready func(net.Addr)) error {
-	if s.cfg.TLSMode != config.TLSProxy {
-		return errors.New("TLS_MODE=acme isn't available yet; use TLS_MODE=proxy behind a reverse proxy")
+	if s.cfg.TLSMode == config.TLSACME {
+		return s.runACME(ctx, ready)
 	}
 	ln, err := net.Listen("tcp", s.cfg.HTTPAddr)
 	if err != nil {
@@ -49,33 +55,60 @@ func (s *Server) Run(ctx context.Context, ready func(net.Addr)) error {
 	if ready != nil {
 		ready(ln.Addr())
 	}
-	return s.Serve(ctx, ln)
+	return s.serve(ctx, listening{s.newHTTPServer(s.handler), ln})
 }
 
-// Serve serves on ln until ctx is done.
+// Serve serves the routes over plain HTTP on ln until ctx is done.
 func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
-	srv := &http.Server{
-		Handler:           s.handler,
+	return s.serve(ctx, listening{s.newHTTPServer(s.handler), ln})
+}
+
+func (s *Server) newHTTPServer(h http.Handler) *http.Server {
+	return &http.Server{
+		Handler:           h,
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 		MaxHeaderBytes:    16 << 10,
 		ErrorLog:          slog.NewLogLogger(s.log.Handler(), slog.LevelWarn),
 	}
-	s.log.Info("listening", "address", ln.Addr().String(), "tls_mode", string(s.cfg.TLSMode))
-	errc := make(chan error, 1)
-	go func() { errc <- srv.Serve(ln) }()
+}
+
+type listening struct {
+	srv *http.Server
+	ln  net.Listener
+}
+
+// serve runs every server until ctx is done or one of them fails, then shuts them all down.
+func (s *Server) serve(ctx context.Context, servers ...listening) error {
+	errc := make(chan error, len(servers))
+	for _, l := range servers {
+		tls := l.srv.TLSConfig != nil
+		s.log.Info("listening", "address", l.ln.Addr().String(), "tls_mode", string(s.cfg.TLSMode), "tls", tls)
+		go func() {
+			if tls {
+				errc <- l.srv.ServeTLS(l.ln, "", "")
+			} else {
+				errc <- l.srv.Serve(l.ln)
+			}
+		}()
+	}
+	var err error
 	select {
-	case err := <-errc:
-		return err
+	case err = <-errc:
 	case <-ctx.Done():
 	}
 	s.log.Info("shutting down")
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := srv.Shutdown(shutdownCtx); err != nil {
-		return fmt.Errorf("shutting down: %w", err)
+	for _, l := range servers {
+		if e := l.srv.Shutdown(shutdownCtx); e != nil && err == nil {
+			err = fmt.Errorf("shutting down: %w", e)
+		}
 	}
-	return nil
+	if errors.Is(err, http.ErrServerClosed) {
+		err = nil
+	}
+	return err
 }
 
 func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
@@ -98,6 +131,8 @@ func headers(next http.Handler) http.Handler {
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
+		// PUBLIC_URL is always https://, so browsers may as well never try plain HTTP.
+		h.Set("Strict-Transport-Security", "max-age=31536000")
 		next.ServeHTTP(w, r)
 	})
 }

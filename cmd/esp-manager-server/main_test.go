@@ -81,7 +81,7 @@ func TestServeStartsOnAnEmptyVolume(t *testing.T) {
 	}
 
 	_, port, _ := net.SplitHostPort(addr.String())
-	hc, _, hcErr := testEnv(map[string]string{"HTTP_ADDR": ":" + port})
+	hc, _, hcErr := testEnv(map[string]string{"TLS_MODE": "proxy", "HTTP_ADDR": ":" + port})
 	if code := run(context.Background(), []string{"healthcheck"}, hc); code != exitOK {
 		t.Errorf("healthcheck: exit %d: %s", code, hcErr.String())
 	}
@@ -132,20 +132,6 @@ func TestServeRefusesAnInvalidConfiguration(t *testing.T) {
 	}
 }
 
-func TestServeSaysACMEIsNotAvailableYet(t *testing.T) {
-	e, _, stderr := testEnv(map[string]string{"PUBLIC_URL": "https://updates.example.com",
-		"DATA_DIR": t.TempDir(), "ADMIN_USER": "admin",
-		"ADMIN_PASSWORD_HASH": "$argon2id$v=19$m=65536,t=2,p=4$c29tZXNhbHQ$GpZ3sK/oH9p7VIiV56G/64Zo/8GaUw434IimaPqxwCo"})
-	var stdout syncBuffer
-	e.stdout = &stdout
-	if code := run(context.Background(), nil, e); code != exitFailed {
-		t.Errorf("exit %d, want %d (%s)", code, exitFailed, stderr.String())
-	}
-	if !strings.Contains(stdout.String(), "TLS_MODE=acme isn't available yet") {
-		t.Errorf("unexpected log %s", stdout.String())
-	}
-}
-
 func TestHashPassword(t *testing.T) {
 	e, stdout, stderr := testEnv(nil)
 	e.stdin = strings.NewReader("correct horse battery\n")
@@ -176,7 +162,7 @@ func TestOtherCommands(t *testing.T) {
 		!strings.Contains(stderr.String(), "unknown command") {
 		t.Errorf("unknown command: %d %q", code, stderr.String())
 	}
-	e, _, _ = testEnv(map[string]string{"HTTP_ADDR": "127.0.0.1:1"})
+	e, _, _ = testEnv(map[string]string{"TLS_MODE": "proxy", "HTTP_ADDR": "127.0.0.1:1"})
 	if code := run(context.Background(), []string{"healthcheck"}, e); code != exitFailed {
 		t.Errorf("healthcheck without a server: exit %d", code)
 	}

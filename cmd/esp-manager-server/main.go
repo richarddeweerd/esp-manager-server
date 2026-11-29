@@ -180,11 +180,17 @@ func hashPassword(e env) int {
 }
 
 // healthcheck asks the server on this machine for /healthz, for a container health check: the
-// image has no shell or curl.
+// image has no shell or curl. In acme mode that's port 80, which answers /healthz without TLS.
 func healthcheck(ctx context.Context, e env) int {
-	addr := config.DefaultHTTPAddr
-	if v, ok := e.getenv("HTTP_ADDR"); ok && strings.TrimSpace(v) != "" {
-		addr = strings.TrimSpace(v)
+	lookup := func(name, def string) string {
+		if v, ok := e.getenv(name); ok && strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+		return def
+	}
+	addr := ":80"
+	if lookup("TLS_MODE", string(config.TLSACME)) == string(config.TLSProxy) {
+		addr = lookup("HTTP_ADDR", config.DefaultHTTPAddr)
 	}
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {

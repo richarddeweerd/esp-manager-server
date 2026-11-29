@@ -1,0 +1,10 @@
+{
+  "version": "1.2.0",
+  "url": "firmware-1.2.0.bin",
+  "size": 3000,
+  "sha256": "e78ee42cb4a8b4fd3b1cd6021ea5c94c705f499d2b9156ab321f18030aff7a41",
+  "minimumVersion": "1.0.0",
+  "notes": "First <signed> release & more",
+  "manifestSignature": "MEUCIQC14qBl9s3KfdQPWU5+HaLIsIJA87sJkQfSvT94lBqmhwIgGZYdy6JQk3g5csgXAtcVSPHqXsOFkVAgQxK1z1dB5bI=",
+  "signature": "MEQCIDr9mjGDYk5Q1Uw1Zwpj5ElTD+pWPdaf25cRhYRCqsDEAiAtdaQ5kAcWEWtF43+I5tdALORiQmEID+naSuyU4qiLLw=="
+}
