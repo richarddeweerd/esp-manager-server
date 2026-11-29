@@ -3,7 +3,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-unformatted=$(gofmt -l .)
+# The module's own packages only: CI keeps the module cache in .go/ inside the checkout.
+unformatted=$(gofmt -l $(go list -f '{{.Dir}}' ./...))
 if [ -n "$unformatted" ]; then
     echo "not formatted with gofmt (run gofmt -w .):" >&2
     echo "$unformatted" >&2
