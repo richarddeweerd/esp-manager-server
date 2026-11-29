@@ -1,0 +1,160 @@
+package store
+
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"database/sql"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"regexp"
+	"time"
+)
+
+// ErrNotFound is returned when a product, channel, release or image doesn't exist.
+var ErrNotFound = errors.New("not found")
+
+var (
+	productName = regexp.MustCompile(`^[a-z0-9-]{1,32}$`)
+	channelName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,32}$`)
+	sha256Hex   = regexp.MustCompile(`^[0-9a-f]{64}$`)
+)
+
+// reservedNames are the server's own top-level paths, which can't be product names.
+var reservedNames = map[string]bool{
+	"admin": true, "api": true, "login": true, "logout": true, "oidc": true, "static": true,
+	"healthz": true, "favicon.ico": true, "robots.txt": true, ".well-known": true,
+}
+
+// CheckProductName reports why name can't be a product's name, or nil if it can.
+func CheckProductName(name string) error {
+	if !productName.MatchString(name) {
+		return fmt.Errorf("product name %q must be 1–32 of a–z, 0–9 and -", name)
+	}
+	if reservedNames[name] {
+		return fmt.Errorf("product name %q is one of the server's own paths", name)
+	}
+	return nil
+}
+
+// ValidChannel reports whether name is a channel name a device can ask for: 1–32 of
+// [A-Za-z0-9_-], as EspManager's setChannel() accepts.
+func ValidChannel(name string) bool { return channelName.MatchString(name) }
+
+// ValidSHA256 reports whether s is a SHA-256 in lower-case hex.
+func ValidSHA256(s string) bool { return sha256Hex.MatchString(s) }
+
+// Product is one firmware served under /<name>/.
+type Product struct {
+	ID           int64
+	Name         string
+	PublicKeyPEM string
+	// deviceToken is the SHA-256 of the device token, nil when none is required.
+	deviceToken []byte
+}
+
+// RequiresToken reports whether devices must send a token.
+func (p *Product) RequiresToken() bool { return p.deviceToken != nil }
+
+// TokenMatches reports, in constant time, whether token is the product's device token.
+func (p *Product) TokenMatches(token string) bool {
+	if p.deviceToken == nil {
+		return true
+	}
+	sum := sha256.Sum256([]byte(token))
+	return subtle.ConstantTimeCompare(sum[:], p.deviceToken) == 1
+}
+
+// CreateProduct adds a product.
+func CreateProduct(ctx context.Context, db *sql.DB, name, publicKeyPEM string) (*Product, error) {
+	if err := CheckProductName(name); err != nil {
+		return nil, err
+	}
+	res, err := db.ExecContext(ctx,
+		`INSERT INTO products (name, public_key_pem, created_at) VALUES (?, ?, ?)`,
+		name, publicKeyPEM, time.Now().Unix())
+	if err != nil {
+		return nil, err
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return nil, err
+	}
+	return &Product{ID: id, Name: name, PublicKeyPEM: publicKeyPEM}, nil
+}
+
+// ProductByName returns a product, or ErrNotFound.
+func ProductByName(ctx context.Context, db *sql.DB, name string) (*Product, error) {
+	if CheckProductName(name) != nil {
+		return nil, ErrNotFound
+	}
+	p := &Product{}
+	var token sql.NullString
+	err := db.QueryRowContext(ctx,
+		`SELECT id, name, public_key_pem, device_token_sha256 FROM products WHERE name = ?`, name).
+		Scan(&p.ID, &p.Name, &p.PublicKeyPEM, &token)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	if token.Valid {
+		if p.deviceToken, err = hex.DecodeString(token.String); err != nil || len(p.deviceToken) != sha256.Size {
+			return nil, fmt.Errorf("product %s: damaged device token hash", name)
+		}
+	}
+	return p, nil
+}
+
+// SetDeviceToken makes devices send token for product id; an empty token removes the
+// requirement. Only the token's SHA-256 is stored.
+func SetDeviceToken(ctx context.Context, db *sql.DB, id int64, token string) error {
+	var value any
+	if token != "" {
+		sum := sha256.Sum256([]byte(token))
+		value = hex.EncodeToString(sum[:])
+	}
+	res, err := db.ExecContext(ctx, `UPDATE products SET device_token_sha256 = ? WHERE id = ?`, value, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// CurrentRelease is what a channel serves.
+type CurrentRelease struct {
+	Version  string
+	SHA256   string
+	Manifest string
+}
+
+// Current returns the release a product's channel serves, or ErrNotFound when the channel has
+// none.
+func Current(ctx context.Context, db *sql.DB, productID int64, channel string) (*CurrentRelease, error) {
+	r := &CurrentRelease{}
+	err := db.QueryRowContext(ctx, `
+		SELECT r.version, r.sha256, r.manifest
+		FROM channels c JOIN releases r ON r.id = c.current_release_id
+		WHERE c.product_id = ? AND c.name = ?`, productID, channel).
+		Scan(&r.Version, &r.SHA256, &r.Manifest)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return r, err
+}
+
+// ImageSize returns the size of a product's stored image, or ErrNotFound.
+func ImageSize(ctx context.Context, db *sql.DB, productID int64, sha string) (int64, error) {
+	var size int64
+	err := db.QueryRowContext(ctx, `SELECT size FROM images WHERE product_id = ? AND sha256 = ?`,
+		productID, sha).Scan(&size)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrNotFound
+	}
+	return size, err
+}
