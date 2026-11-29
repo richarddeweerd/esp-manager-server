@@ -36,7 +36,7 @@ scripts/build-image.sh --tarball esp-manager-server.tar esp-manager-server:dev
 docker load < esp-manager-server.tar
 ```
 
-builds the image without a Docker daemon: `tools/buildimage` puts the static `linux/amd64` binary and an empty `/data`, owned by the user the server runs as, on top of the distroless static base image, which is pinned by digest in that tool. Give `scripts/build-image.sh` registry references instead of `--tarball` to push it; credentials come from your Docker config. The same commit always gives the same image, since every time stamp in it is the commit's time.
+builds the image without a Docker daemon: `tools/buildimage` puts the static `linux/amd64` binary and an empty `/data`, owned by the user the server runs as, on top of the distroless static base image, which is pinned by digest in that tool. Give `scripts/build-image.sh` registry references instead of `--tarball` to push it; credentials come from your Docker config. The same commit built with the same Go version gives the same image, since every time stamp in it is the commit's time.
 
 ## Layout
 

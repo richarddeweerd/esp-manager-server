@@ -5,8 +5,8 @@
 #   scripts/build-image.sh --tarball <file> <ref>  write it to <file> for `docker load`, as <ref>
 #
 # VERSION sets the version the binary reports (default: git describe). SOURCE_DATE_EPOCH sets
-# the time stamped on the image (default: the last commit's time), so the same commit always
-# gives the same image. Registry credentials come from the Docker config.
+# the time stamped on the image (default: the last commit's time), so the same commit built with
+# the same Go version gives the same image. Registry credentials come from the Docker config.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

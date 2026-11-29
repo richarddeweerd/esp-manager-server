@@ -9,7 +9,7 @@
 // /usr/local/bin/esp-manager-server and an empty /data owned by the nonroot user the server runs
 // as, so a volume mounted there starts out writable for it. Every file and the image itself get a
 // fixed time (SOURCE_DATE_EPOCH, or the Unix epoch), so the same binary always gives the same
-// image.
+// image (and the same commit gives the same binary with the same Go version).
 //
 // Registry credentials come from the Docker config ($DOCKER_CONFIG/config.json, or
 // ~/.docker/config.json), which login writes to.
