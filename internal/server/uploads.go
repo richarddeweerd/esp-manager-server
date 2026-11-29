@@ -189,8 +189,8 @@ func (s *Server) doUpload(r *http.Request) (*uploaded, error) {
 	}
 	if !manifest.Verify(pub, m.Statement(f.channel), m.ManifestSignature) {
 		return nil, fail(http.StatusBadRequest, "signature-invalid",
-			"manifestSignature doesn't verify with %s's Public Key for channel %s; sign the Manifest with --channel %s, with the Signing Key that belongs to that Public Key",
-			product.Name, f.channel, f.channel)
+			"manifestSignature doesn't verify for channel %s with the Public Key of product %s; sign the Manifest with --channel %s, with the Signing Key that belongs to that Public Key",
+			f.channel, product.Name, f.channel)
 	}
 
 	// What devices will be served must read the same and fit.
