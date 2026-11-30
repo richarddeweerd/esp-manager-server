@@ -6,11 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"strings"
 
-	"github.com/richarddeweerd/esp-manager-server/internal/config"
 	"github.com/richarddeweerd/esp-manager-server/internal/store"
 )
 
@@ -23,18 +21,9 @@ func manage(ctx context.Context, cmd string, args []string, e env) int {
 		fmt.Fprint(e.stderr, usage)
 		return exitUsage
 	}
-	dataDir := config.DefaultDataDir
-	if v, ok := e.getenv("DATA_DIR"); ok && strings.TrimSpace(v) != "" {
-		dataDir = strings.TrimSpace(v)
-	}
-	journalMode, err := config.JournalMode(e.getenv)
-	if err != nil {
-		fmt.Fprintf(e.stderr, "esp-manager-server: %v\n", err)
-		return exitConfig
-	}
-	if err := os.MkdirAll(dataDir, 0o700); err != nil {
-		fmt.Fprintf(e.stderr, "esp-manager-server: %v\n", err)
-		return exitFailed
+	dataDir, journalMode, code := dataSettings(e)
+	if code != exitOK {
+		return code
 	}
 	db, err := store.Open(ctx, filepath.Join(dataDir, "server.db"), journalMode)
 	if err != nil {

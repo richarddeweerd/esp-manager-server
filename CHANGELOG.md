@@ -1,0 +1,22 @@
+# Changelog
+
+All notable changes to esp-manager-server are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [semantic versioning](https://semver.org/): until 1.0.0, a new minor version may change settings or behaviour, and the notes say how to upgrade.
+
+## [Unreleased]
+
+The first release: an Update Server for EspManager 0.7.0 and later.
+
+### Added
+
+- Devices: `/<product>/<channel>.json` serves the channel's current Manifest with `url` naming `images/<sha256>.bin`, and the image route serves it with `ETag` and a cache lifetime of a year. Neither redirects or sets cookies. An optional device token per product (`Authorization: Bearer`).
+- HTTPS with a Let's Encrypt certificate (`TLS_MODE=acme`, port 80 for its checks and redirects), or plain HTTP behind a reverse proxy (`TLS_MODE=proxy`, `TRUSTED_PROXIES`).
+- Uploads through the admin interface and `POST /api/v1/products/<product>/releases` with API keys, each for one product and optionally some channels. Before anything is published, the Manifest must read as a device reads it, its `manifestSignature` must verify for the channel with the product's Public Key, the image must match it and fit `MAX_IMAGE_SIZE`, and the version must be new and newer than the channel's current one, unless it's a signed downgrade. Promoting an image to another channel needs only its Manifest.
+- The admin interface under `/admin/`: products and their Public Keys; each channel's history; *Make current* and deleting releases; device tokens; API keys. Server-rendered pages without scripts, under a strict Content-Security-Policy.
+- Logging in through OpenID Connect with PKCE, for members of `OIDC_ADMIN_GROUP` (from the ID token or userinfo), and a local break-glass account (`ADMIN_USER` with `ADMIN_PASSWORD_FILE` or `ADMIN_PASSWORD_HASH`), limited to 5 attempts a minute per address. Sessions last 12 hours without a request.
+- Daily counts of Manifest fetches per channel and whole image downloads, shown on the product page, with no addresses kept; an audit log of logins and changes, with a page to read it. Both are kept for 400 days.
+- `backup` writes the database and images to one `.tar.gz` while the server runs; `restore` unpacks one into an empty volume, checking every image.
+- Commands to manage products and keys from a shell: `add-product`, `set-device-token`, `add-key`, `revoke-key`; and `hash-password`, `healthcheck`, `version`.
+- `SQLITE_JOURNAL_MODE=delete` for volumes on NFS.
+- A Docker image, `ghcr.io/richarddeweerd/esp-manager-server`, for linux/amd64, running as a non-root user with its data in `/data`.
+
+[Unreleased]: https://github.com/richarddeweerd/esp-manager-server/commits/main

@@ -1,0 +1,47 @@
+# esp-manager-server behind a reverse proxy that does HTTPS, here Caddy, which gets a Let's
+# Encrypt certificate itself. With a proxy you already run (Traefik, nginx, …), keep only the
+# esp-manager-server service, point the proxy at port 8080, and set TRUSTED_PROXIES to its address.
+#
+#   echo 'a long admin password' > admin-password && chmod 644 admin-password
+#   docker compose -f compose.proxy.yaml up -d
+services:
+  esp-manager-server:
+    image: ghcr.io/richarddeweerd/esp-manager-server:0.1
+    restart: unless-stopped
+    environment:
+      PUBLIC_URL: https://updates.example.com
+      TLS_MODE: proxy
+      # The proxy's network, so the server believes its X-Forwarded-For.
+      TRUSTED_PROXIES: 172.16.0.0/12
+      ADMIN_USER: admin
+      ADMIN_PASSWORD_FILE: /run/secrets/admin-password
+      # OIDC_ISSUER: https://auth.example.com
+      # OIDC_CLIENT_ID: esp-manager-server
+      # OIDC_CLIENT_SECRET_FILE: /run/secrets/oidc-client-secret
+      # OIDC_ADMIN_GROUP: firmware-admins
+    secrets:
+      - admin-password
+    volumes:
+      - data:/data
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/esp-manager-server", "healthcheck"]
+      interval: 30s
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    # Images can be several MiB; Caddy sends uploads on without a size limit of its own.
+    command: caddy reverse-proxy --from updates.example.com --to esp-manager-server:8080
+    volumes:
+      - caddy:/data
+
+secrets:
+  admin-password:
+    file: ./admin-password
+
+volumes:
+  data:
+  caddy:

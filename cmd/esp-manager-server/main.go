@@ -60,7 +60,13 @@ commands:
   revoke-key <id>
                  stop an API key from working (the id is the part after espms_)
 
-These use DATA_DIR (default /data) and work while the server runs.
+  backup <file.tar.gz | ->
+                 write the database and images to one file (or standard output)
+  restore <file.tar.gz | ->
+                 unpack a backup into an empty DATA_DIR, before the server starts on it
+
+These use DATA_DIR (default /data) and SQLITE_JOURNAL_MODE; all but restore work while the
+server runs.
 `
 
 // Exit codes.
@@ -98,6 +104,15 @@ func run(ctx context.Context, args []string, e env) int {
 	switch cmd {
 	case "add-product", "set-device-token", "add-key", "revoke-key":
 		return manage(ctx, cmd, args, e)
+	case "backup", "restore":
+		if len(args) != 1 {
+			fmt.Fprint(e.stderr, usage)
+			return exitUsage
+		}
+		if cmd == "backup" {
+			return backupCmd(ctx, args[0], e)
+		}
+		return restoreCmd(ctx, args[0], e)
 	}
 	if len(args) > 0 {
 		fmt.Fprint(e.stderr, usage)

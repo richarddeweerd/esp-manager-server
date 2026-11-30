@@ -14,6 +14,13 @@ import (
 	"time"
 
 	"github.com/richarddeweerd/esp-manager-server/internal/config"
+	"github.com/richarddeweerd/esp-manager-server/internal/store"
+)
+
+// How often fetch counts are written, and how often old counts and audit entries are removed.
+const (
+	flushEvery = time.Minute
+	purgeEvery = 24 * time.Hour
 )
 
 // Server serves devices, the admin interface and the upload API.
@@ -28,6 +35,9 @@ type Server struct {
 	loginLimit *rateLimit
 	oidc       oidcState
 
+	// Manifest fetches and image downloads, written to the database every flushEvery.
+	counts *store.Counter
+
 	// Where TLS_MODE=acme listens: HTTPS, and plain HTTP for HTTP-01 challenges and redirects.
 	// Tests change them.
 	httpsAddr, challengeAddr string
@@ -36,7 +46,7 @@ type Server struct {
 // New returns a server for cfg, storing its data in db.
 func New(cfg *config.Config, db *sql.DB, log *slog.Logger) *Server {
 	s := &Server{cfg: cfg, db: db, log: log, httpsAddr: ":443", challengeAddr: ":80",
-		loginLimit: newRateLimit(loginAttempts, loginWindow)}
+		loginLimit: newRateLimit(loginAttempts, loginWindow), counts: store.NewCounter()}
 	s.oidc.pending = map[string]oidcLogin{}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.healthz)
@@ -89,6 +99,12 @@ type listening struct {
 
 // serve runs every server until ctx is done or one of them fails, then shuts them all down.
 func (s *Server) serve(ctx context.Context, servers ...listening) error {
+	housekeeping, stopHousekeeping := context.WithCancel(context.Background())
+	housekeepingDone := make(chan struct{})
+	go func() {
+		defer close(housekeepingDone)
+		s.housekeeping(housekeeping)
+	}()
 	errc := make(chan error, len(servers))
 	for _, l := range servers {
 		tls := l.srv.TLSConfig != nil
@@ -114,10 +130,51 @@ func (s *Server) serve(ctx context.Context, servers ...listening) error {
 			err = fmt.Errorf("shutting down: %w", e)
 		}
 	}
+	// Requests have finished: the last counts go in now.
+	stopHousekeeping()
+	<-housekeepingDone
 	if errors.Is(err, http.ErrServerClosed) {
 		err = nil
 	}
 	return err
+}
+
+// housekeeping writes the fetch counts every flushEvery and removes counts and audit entries
+// past their retention at start-up and every purgeEvery. When ctx is done it writes the counts
+// one last time.
+func (s *Server) housekeeping(ctx context.Context) {
+	flush := time.NewTicker(flushEvery)
+	defer flush.Stop()
+	purge := time.NewTicker(purgeEvery)
+	defer purge.Stop()
+	s.purge()
+	for {
+		select {
+		case <-flush.C:
+			s.flushCounts()
+		case <-purge.C:
+			s.purge()
+		case <-ctx.Done():
+			s.flushCounts()
+			return
+		}
+	}
+}
+
+func (s *Server) flushCounts() {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := s.counts.Flush(ctx, s.db); err != nil {
+		s.log.Error("writing fetch counts", "error", err.Error())
+	}
+}
+
+func (s *Server) purge() {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	if err := store.Purge(ctx, s.db, time.Now()); err != nil {
+		s.log.Error("removing old counts and audit entries", "error", err.Error())
+	}
 }
 
 func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {

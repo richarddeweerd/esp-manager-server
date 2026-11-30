@@ -4,9 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/richarddeweerd/esp-manager-server/internal/manifest"
 	"github.com/richarddeweerd/esp-manager-server/internal/store"
@@ -29,6 +31,7 @@ func (s *Server) adminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /admin/products/{product}/releases/{id}/delete", s.checkedForm(s.deleteRelease))
 	mux.HandleFunc("POST /admin/products/{product}/keys", s.checkedForm(s.createKey))
 	mux.HandleFunc("POST /admin/products/{product}/keys/{id}/revoke", s.checkedForm(s.revokeKey))
+	mux.HandleFunc("GET /admin/audit", s.loggedIn(s.auditPage))
 }
 
 type productsData struct {
@@ -100,6 +103,8 @@ type productData struct {
 	PublicURL    string
 	Channel      string
 	MaxImageSize int64
+	// Manifest fetches by channel, and image downloads by SHA-256.
+	Fetches, Downloads map[string]store.Counts
 }
 
 func (s *Server) productPage(w http.ResponseWriter, r *http.Request) {
@@ -120,9 +125,20 @@ func (s *Server) showProduct(w http.ResponseWriter, r *http.Request, p *store.Pr
 		s.pageError(w, r, sess, err)
 		return
 	}
+	now := time.Now()
+	fetches, err := store.ProductCounts(r.Context(), s.db, p.ID, store.CountManifest, now)
+	if err != nil {
+		s.pageError(w, r, sess, err)
+		return
+	}
+	downloads, err := store.ProductCounts(r.Context(), s.db, p.ID, store.CountImage, now)
+	if err != nil {
+		s.pageError(w, r, sess, err)
+		return
+	}
 	s.render(w, status, "product", view{Title: p.Name, Session: sess, Error: problem, Message: flash(w, r),
 		Data: productData{Product: p, Channels: channels, Keys: keys, PublicURL: s.cfg.PublicURL.String(),
-			Channel: channel, MaxImageSize: s.cfg.MaxImageSize}})
+			Channel: channel, MaxImageSize: s.cfg.MaxImageSize, Fetches: fetches, Downloads: downloads}})
 }
 
 func (s *Server) setToken(w http.ResponseWriter, r *http.Request) {
@@ -368,4 +384,53 @@ func (s *Server) revokeKey(w http.ResponseWriter, r *http.Request) {
 	}
 	s.log.Info("API key revoked", "product", p.Name, "key", id, "by", sess.User.Actor())
 	redirect(w, r, "/admin/products/"+p.Name, "Revoked the key "+id+". Uploads with it are refused from now on.")
+}
+
+// auditPageSize is how many audit entries one page shows.
+const auditPageSize = 100
+
+type auditData struct {
+	Product string
+	Entries []store.AuditEntry
+	// Older links to the next page, when there is one.
+	Older string
+}
+
+// auditPage shows the audit log, newest first, for all products or the one ?product= names, a
+// page at a time: ?before= is the ID the page starts below.
+func (s *Server) auditPage(w http.ResponseWriter, r *http.Request) {
+	sess := s.session(r)
+	q := r.URL.Query()
+	product := q.Get("product")
+	if product != "" && store.CheckProductName(product) != nil {
+		s.renderError(w, sess, http.StatusNotFound, "There's no product called "+product+".")
+		return
+	}
+	var before int64
+	if v := q.Get("before"); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n <= 0 {
+			s.renderError(w, sess, http.StatusBadRequest, "That page of the audit log doesn't exist.")
+			return
+		}
+		before = n
+	}
+	entries, more, err := store.AuditLog(r.Context(), s.db, product, before, auditPageSize)
+	if err != nil {
+		s.pageError(w, r, sess, err)
+		return
+	}
+	d := auditData{Product: product, Entries: entries}
+	if more {
+		v := url.Values{"before": {strconv.FormatInt(entries[len(entries)-1].ID, 10)}}
+		if product != "" {
+			v.Set("product", product)
+		}
+		d.Older = "/admin/audit?" + v.Encode()
+	}
+	title := "Audit log"
+	if product != "" {
+		title += " · " + product
+	}
+	s.render(w, http.StatusOK, "audit", view{Title: title, Session: sess, Data: d})
 }
