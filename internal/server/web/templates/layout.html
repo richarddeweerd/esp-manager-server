@@ -1,0 +1,28 @@
+{{define "layout"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>{{template "title" .}} · EspManager Update Server</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+{{if .Session}}
+<header class="top">
+  <a class="name" href="/admin/products">EspManager Update Server</a>
+  <nav><a href="/admin/products">Products</a></nav>
+  <span class="who">{{.Session.User.Display}}</span>
+  <form method="post" action="/logout"><input type="hidden" name="csrf" value="{{.Session.CSRF}}"><button class="btn link">Log out</button></form>
+</header>
+<main>
+{{else}}
+<main class="narrow">
+{{end}}
+{{if .Error}}<p class="message error" role="alert">{{.Error}}</p>{{end}}
+{{if .Message}}<p class="message done" role="status">{{.Message}}</p>{{end}}
+{{template "content" .}}
+</main>
+</body>
+</html>
+{{end}}

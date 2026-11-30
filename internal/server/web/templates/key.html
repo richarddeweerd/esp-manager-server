@@ -1,0 +1,11 @@
+{{define "title"}}New API key{{end}}
+{{define "content"}}
+<p><a href="/admin/products/{{.Data.Product}}">← {{.Data.Product}}</a></p>
+<h1>API key “{{.Data.Name}}”</h1>
+<div class="panel">
+<p>Copy it now: it isn't kept, and can't be shown again.</p>
+<p class="key">{{.Data.Key}}</p>
+<p class="muted">Store it as a masked, protected CI variable. It uploads to {{.Data.Product}} only{{if .Data.Channels}}, on {{join .Data.Channels ", "}}{{end}}.</p>
+<a class="btn" href="/admin/products/{{.Data.Product}}">Done</a>
+</div>
+{{end}}

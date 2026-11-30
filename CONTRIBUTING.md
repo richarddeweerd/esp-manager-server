@@ -29,9 +29,22 @@ go run ./cmd/esp-manager-server
 
 `hash-password` asks for a password (at least 12 characters) and prints its argon2id hash. `PUBLIC_URL` must be `https://` even then, since that's what devices use; nothing checks that the address works until the server builds links from it.
 
-### Products, keys and uploads
+### The admin interface
 
-Until the admin interface exists, products and API keys are made with commands that work on `DATA_DIR`, also while the server runs:
+`/admin/` (log in at `/login`) lists the products, and for each one its channels with their history, an upload form, *Make current* and delete on each release's page, the device token and the API keys. The pages are server-rendered from `internal/server/web/` with plain forms and no scripts, so the Content-Security-Policy allows none.
+
+Two ways in:
+
+- **OIDC** (Authelia or any OpenID provider): the authorisation code flow with PKCE. Register a confidential client with the redirect URI `<PUBLIC_URL>/oidc/callback`, the scopes `openid profile email groups`, and `client_secret_basic` or `client_secret_post`. Only members of `OIDC_ADMIN_GROUP` (read from the `OIDC_GROUPS_CLAIM` claim of the ID token, or of userinfo when the ID token lacks it) get in. The provider is looked up at the first login, so the server starts while it's down.
+- **The break-glass account** (`ADMIN_USER` with `ADMIN_PASSWORD_HASH` or `ADMIN_PASSWORD_FILE`), on its own form, 5 attempts a minute per address.
+
+Sessions are kept in the database for 12 hours without a request, in a `__Host-` cookie (`Secure`, `HttpOnly`, `SameSite=Lax`); every form carries the session's CSRF token, and a form another site sends is refused. Everything people do is written to the audit log.
+
+Browsers refuse `Secure` cookies over plain HTTP except on `localhost`, so locally open `http://localhost:8080/login` rather than `127.0.0.1`.
+
+### Products, keys and uploads from the command line
+
+Besides the admin interface, products and API keys can be made with commands that work on `DATA_DIR`, also while the server runs (`kubectl exec` or `docker exec` with the server's environment):
 
 ```bash
 go run ./cmd/esp-manager-server add-product thermostat public-key.pem
@@ -68,7 +81,7 @@ builds the image without a Docker daemon: `tools/buildimage` puts the static `li
 - `internal/manifest/`: Manifests and SemVer read as the device reads them, the Signed Statement, signature checks.
 - `internal/password/`: argon2id hashes for the local break-glass account.
 - `internal/store/`: the SQLite database and its migrations, numbered SQL files in `migrations/`. A migration that has been released is never changed; add a new one.
-- `internal/server/`: the HTTP routes.
+- `internal/server/`: the HTTP routes: devices, the upload API, the admin interface and login (pages and stylesheet in `web/`).
 - `tools/buildimage/`: builds and copies the image.
 - `scripts/`: the checks, the image build and the release copy, which CI calls.
 
@@ -79,6 +92,7 @@ builds the image without a Docker daemon: `tools/buildimage` puts the static `li
 - Configuration comes only from environment variables (and `<NAME>_FILE` for secrets). Absolute URLs, cookies and redirects are built from `PUBLIC_URL`, never from request headers.
 - Secrets (passwords, tokens, API keys, session IDs) are never logged or shown in error messages, and are stored only as hashes.
 - The server never signs anything and never holds a Signing Key.
+- Pages have no scripts and nothing from other sites. A form that changes something is a POST with the CSRF token, and answers with a redirect.
 - Tests go next to the code they test. A fix comes with a test that fails without it.
 
 ## Merge requests

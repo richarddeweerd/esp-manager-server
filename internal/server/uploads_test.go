@@ -30,6 +30,7 @@ type uploadFixture struct {
 	product *store.Product
 	signer  *ecdsa.PrivateKey
 	key     string // an API key for every channel of thermostat
+	logs    *bytes.Buffer
 }
 
 func newKey(t *testing.T) *ecdsa.PrivateKey {
@@ -50,10 +51,10 @@ func publicPEM(t *testing.T, k *ecdsa.PrivateKey) string {
 
 func newUploadFixture(t *testing.T) *uploadFixture {
 	t.Helper()
-	s, _ := newServer(t)
+	s, logs := newServer(t)
 	s.cfg.DataDir = t.TempDir()
 	s.cfg.MaxImageSize = 64 << 10
-	f := &uploadFixture{t: t, s: s, signer: newKey(t)}
+	f := &uploadFixture{t: t, s: s, signer: newKey(t), logs: logs}
 	var err error
 	if f.product, err = store.CreateProduct(context.Background(), s.db, "thermostat", publicPEM(t, f.signer)); err != nil {
 		t.Fatal(err)

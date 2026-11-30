@@ -1,0 +1,43 @@
+{{define "title"}}{{.Data.Product.Name}} {{.Data.Release.Version}} on {{.Data.Release.Channel}}{{end}}
+{{define "content"}}
+{{$r := .Data.Release}}{{$p := .Data.Product.Name}}
+<p><a href="/admin/products/{{$p}}">← {{$p}}</a></p>
+<h1>{{$r.Version}} on {{$r.Channel}} {{if $r.Current}}<span class="tag current">current</span>{{end}}</h1>
+
+<div class="panel">
+<table>
+<tr><th>Uploaded</th><td>{{datetime $r.UploadedAt}} by {{$r.UploadedBy}}</td></tr>
+<tr><th>Image</th><td class="mono">{{$r.SHA256}} · {{bytes $r.Size}}</td></tr>
+{{if $r.DowngradeFrom}}<tr><th>Downgrade from</th><td>{{$r.DowngradeFrom}}</td></tr>{{end}}
+<tr><th>Notes</th><td>{{if $r.Notes}}{{$r.Notes}}{{else}}<span class="muted">none</span>{{end}}</td></tr>
+</table>
+<h3>Manifest as uploaded</h3>
+<pre>{{$r.Manifest}}</pre>
+</div>
+
+{{if not $r.Current}}
+<div class="panel">
+<h2>Make current</h2>
+<p>{{$r.Channel}} serves {{.Data.CurrentVersion}} now. Making {{$r.Version}} current serves its Manifest again on {{$r.Channel}}.</p>
+{{if .Data.Older}}
+<p class="note">Devices that haven't installed {{.Data.CurrentVersion}} yet get {{$r.Version}} instead. Devices that already run {{.Data.CurrentVersion}} keep it: they ignore an older Manifest. To bring those back too, sign a downgrade (<code>sign-firmware.py sign --channel {{$r.Channel}} --downgrade-from {{.Data.CurrentVersion}} …</code>) and upload it.</p>
+{{end}}
+<form method="post" action="/admin/products/{{$p}}/releases/{{$r.ID}}/current">
+  <input type="hidden" name="csrf" value="{{.Session.CSRF}}">
+  <button class="btn">Make {{$r.Version}} current on {{$r.Channel}}</button>
+</form>
+</div>
+
+<div class="panel">
+<h2>Delete</h2>
+<p>Removes {{$r.Version}} from {{$r.Channel}}'s history{{if .Data.LastUse}}, and its image, which no other release uses{{end}}. It can be uploaded again later.</p>
+<form method="post" action="/admin/products/{{$p}}/releases/{{$r.ID}}/delete">
+  <input type="hidden" name="csrf" value="{{.Session.CSRF}}">
+  <label class="check"><input type="checkbox" name="confirm" value="1" required> Delete {{$r.Version}} from {{$r.Channel}}</label>
+  <button class="btn danger">Delete release</button>
+</form>
+</div>
+{{else}}
+<p class="note">This is the release {{$r.Channel}} serves, so it can't be deleted. Make another release current first.</p>
+{{end}}
+{{end}}

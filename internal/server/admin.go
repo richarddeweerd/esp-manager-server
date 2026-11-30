@@ -1,0 +1,371 @@
+package server
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"strconv"
+	"strings"
+
+	"github.com/richarddeweerd/esp-manager-server/internal/manifest"
+	"github.com/richarddeweerd/esp-manager-server/internal/store"
+)
+
+// The admin interface: products, their channels and history, uploads, Make current, deleting
+// releases, device tokens and API keys. Every page needs a session; every form its CSRF token.
+
+func (s *Server) adminRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /admin", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/admin/products", http.StatusSeeOther)
+	})
+	mux.HandleFunc("GET /admin/products", s.loggedIn(s.productsPage))
+	mux.HandleFunc("POST /admin/products", s.checkedForm(s.createProduct))
+	mux.HandleFunc("GET /admin/products/{product}", s.loggedIn(s.productPage))
+	mux.HandleFunc("POST /admin/products/{product}/token", s.checkedForm(s.setToken))
+	mux.HandleFunc("POST /admin/products/{product}/releases", s.loggedIn(s.adminUpload))
+	mux.HandleFunc("GET /admin/products/{product}/releases/{id}", s.loggedIn(s.releasePage))
+	mux.HandleFunc("POST /admin/products/{product}/releases/{id}/current", s.checkedForm(s.makeCurrent))
+	mux.HandleFunc("POST /admin/products/{product}/releases/{id}/delete", s.checkedForm(s.deleteRelease))
+	mux.HandleFunc("POST /admin/products/{product}/keys", s.checkedForm(s.createKey))
+	mux.HandleFunc("POST /admin/products/{product}/keys/{id}/revoke", s.checkedForm(s.revokeKey))
+}
+
+type productsData struct {
+	Products        []store.ProductSummary
+	PublicURL       string
+	Name, PublicKey string
+}
+
+func (s *Server) productsPage(w http.ResponseWriter, r *http.Request) {
+	s.showProducts(w, r, http.StatusOK, "", "", "")
+}
+
+func (s *Server) showProducts(w http.ResponseWriter, r *http.Request, status int, problem, name, key string) {
+	sess := s.session(r)
+	list, err := store.ListProducts(r.Context(), s.db)
+	if err != nil {
+		s.pageError(w, r, sess, err)
+		return
+	}
+	s.render(w, status, "products", view{Title: "Products", Session: sess, Error: problem, Message: flash(w, r),
+		Data: productsData{Products: list, PublicURL: s.cfg.PublicURL.String(), Name: name, PublicKey: key}})
+}
+
+func (s *Server) createProduct(w http.ResponseWriter, r *http.Request) {
+	sess := s.session(r)
+	name, key := strings.TrimSpace(r.PostForm.Get("name")), r.PostForm.Get("public_key")
+	if err := store.CheckProductName(name); err != nil {
+		s.showProducts(w, r, http.StatusBadRequest, err.Error(), name, key)
+		return
+	}
+	if _, err := manifest.ParsePublicKey(key); err != nil {
+		s.showProducts(w, r, http.StatusBadRequest, "The Public Key: "+err.Error(), name, key)
+		return
+	}
+	if _, err := store.ProductByName(r.Context(), s.db, name); err == nil {
+		s.showProducts(w, r, http.StatusConflict, "There's a product called "+name+" already.", name, key)
+		return
+	}
+	p, err := store.CreateProduct(r.Context(), s.db, name, key)
+	if err == nil {
+		err = store.Audit(r.Context(), s.db, sess.User.Actor(), "create-product", p.Name, map[string]any{})
+	}
+	if err != nil {
+		s.pageError(w, r, sess, err)
+		return
+	}
+	s.log.Info("product created", "product", p.Name, "by", sess.User.Actor())
+	redirect(w, r, "/admin/products/"+p.Name, "Created "+p.Name+". Upload its first release below.")
+}
+
+// adminProduct returns the product the path names, or answers 404 with a page.
+func (s *Server) adminProduct(w http.ResponseWriter, r *http.Request) *store.Product {
+	p, err := store.ProductByName(r.Context(), s.db, r.PathValue("product"))
+	if errors.Is(err, store.ErrNotFound) {
+		s.renderError(w, s.session(r), http.StatusNotFound, "There's no product called "+r.PathValue("product")+".")
+		return nil
+	}
+	if err != nil {
+		s.pageError(w, r, s.session(r), err)
+		return nil
+	}
+	return p
+}
+
+type productData struct {
+	Product      *store.Product
+	Channels     []*store.Channel
+	Keys         []store.APIKeyInfo
+	PublicURL    string
+	Channel      string
+	MaxImageSize int64
+}
+
+func (s *Server) productPage(w http.ResponseWriter, r *http.Request) {
+	if p := s.adminProduct(w, r); p != nil {
+		s.showProduct(w, r, p, http.StatusOK, "", "")
+	}
+}
+
+func (s *Server) showProduct(w http.ResponseWriter, r *http.Request, p *store.Product, status int, problem, channel string) {
+	sess := s.session(r)
+	channels, err := store.Channels(r.Context(), s.db, p.ID)
+	if err != nil {
+		s.pageError(w, r, sess, err)
+		return
+	}
+	keys, err := store.APIKeys(r.Context(), s.db, p.ID)
+	if err != nil {
+		s.pageError(w, r, sess, err)
+		return
+	}
+	s.render(w, status, "product", view{Title: p.Name, Session: sess, Error: problem, Message: flash(w, r),
+		Data: productData{Product: p, Channels: channels, Keys: keys, PublicURL: s.cfg.PublicURL.String(),
+			Channel: channel, MaxImageSize: s.cfg.MaxImageSize}})
+}
+
+func (s *Server) setToken(w http.ResponseWriter, r *http.Request) {
+	p := s.adminProduct(w, r)
+	if p == nil {
+		return
+	}
+	sess := s.session(r)
+	token, message := "", "Any device can fetch "+p.Name+"'s firmware now."
+	if r.PostForm.Get("clear") != "1" {
+		token = strings.TrimSpace(r.PostForm.Get("token"))
+		if len(token) < 16 {
+			s.showProduct(w, r, p, http.StatusBadRequest, "A device token must be at least 16 characters.", "")
+			return
+		}
+		message = "Devices must send the new token from now on."
+	} else if r.PostForm.Get("confirm") != "1" {
+		s.showProduct(w, r, p, http.StatusBadRequest, "Tick the box to stop requiring a token.", "")
+		return
+	}
+	if err := store.SetDeviceToken(r.Context(), s.db, p.ID, token); err != nil {
+		s.pageError(w, r, sess, err)
+		return
+	}
+	if err := store.Audit(r.Context(), s.db, sess.User.Actor(), "set-device-token", p.Name,
+		map[string]any{"required": token != ""}); err != nil {
+		s.pageError(w, r, sess, err)
+		return
+	}
+	redirect(w, r, "/admin/products/"+p.Name, message)
+}
+
+// adminUpload is the upload form: the API's checks, with the session's CSRF token instead of
+// an API key. The form is multipart, so checkedForm can't read it.
+func (s *Server) adminUpload(w http.ResponseWriter, r *http.Request) {
+	sess := s.session(r)
+	if !s.sameOrigin(r) {
+		s.renderError(w, sess, http.StatusForbidden, "The form didn't come from this site's own page.")
+		return
+	}
+	p := s.adminProduct(w, r)
+	if p == nil {
+		return
+	}
+	f, err := s.readForm(r, true)
+	if f != nil {
+		defer f.close()
+	}
+	if err == nil && !tokensMatch(f.csrf, sess.CSRF) {
+		s.renderError(w, sess, http.StatusForbidden,
+			"The form was refused: it didn't come from this site's own page. Reload the page and try again.")
+		return
+	}
+	var res *uploaded
+	if err == nil {
+		res, err = s.publishUpload(r, p, f, sess.User.Actor())
+	}
+	channel := ""
+	if f != nil {
+		channel = f.channel
+	}
+	var ae *apiError
+	switch {
+	case errors.As(err, &ae):
+		s.log.Info("upload refused", "product", p.Name, "error", ae.Code, "message", ae.Message, "by", sess.User.Actor())
+		s.showProduct(w, r, p, ae.status, "The upload was refused ("+ae.Code+"): "+ae.Message, channel)
+	case err != nil:
+		s.pageError(w, r, sess, err)
+	case res.Unchanged:
+		redirect(w, r, "/admin/products/"+p.Name, res.Channel+" serves this Manifest already; nothing changed.")
+	default:
+		s.log.Info("release published", "product", p.Name, "channel", res.Channel, "version", res.Version,
+			"previous", res.Previous, "downgrade", res.Downgrade, "by", sess.User.Actor())
+		redirect(w, r, "/admin/products/"+p.Name, fmt.Sprintf("%s serves %s now.", res.Channel, res.Version))
+	}
+}
+
+// release returns the release the path names, of product p, or answers 404.
+func (s *Server) release(w http.ResponseWriter, r *http.Request, p *store.Product) *store.Release {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	var rel *store.Release
+	if err == nil {
+		rel, err = store.ReleaseByID(r.Context(), s.db, p.ID, id)
+	}
+	if err != nil && (errors.Is(err, store.ErrNotFound) || errors.Is(err, strconv.ErrSyntax) || errors.Is(err, strconv.ErrRange)) {
+		s.renderError(w, s.session(r), http.StatusNotFound, p.Name+" has no such release.")
+		return nil
+	}
+	if err != nil {
+		s.pageError(w, r, s.session(r), err)
+		return nil
+	}
+	return rel
+}
+
+type releaseData struct {
+	Product        *store.Product
+	Release        *store.Release
+	CurrentVersion string
+	// Older is set when the release is older than the channel's current one.
+	Older bool
+	// LastUse is set when no other release uses the release's image.
+	LastUse bool
+}
+
+func (s *Server) releasePage(w http.ResponseWriter, r *http.Request) {
+	p := s.adminProduct(w, r)
+	if p == nil {
+		return
+	}
+	rel := s.release(w, r, p)
+	if rel == nil {
+		return
+	}
+	sess := s.session(r)
+	d := releaseData{Product: p, Release: rel}
+	cur, err := store.Current(r.Context(), s.db, p.ID, rel.Channel)
+	if err != nil {
+		s.pageError(w, r, sess, err)
+		return
+	}
+	d.CurrentVersion = cur.Version
+	a, errA := manifest.ParseSemVer(rel.Version)
+	b, errB := manifest.ParseSemVer(cur.Version)
+	d.Older = errA == nil && errB == nil && manifest.Compare(a, b) < 0
+	var users int
+	if err := s.db.QueryRowContext(r.Context(), `SELECT count(*) FROM releases WHERE product_id = ? AND sha256 = ?`,
+		p.ID, rel.SHA256).Scan(&users); err != nil {
+		s.pageError(w, r, sess, err)
+		return
+	}
+	d.LastUse = users == 1
+	s.render(w, http.StatusOK, "release", view{Title: rel.Version, Session: sess, Message: flash(w, r), Data: d})
+}
+
+func (s *Server) makeCurrent(w http.ResponseWriter, r *http.Request) {
+	p := s.adminProduct(w, r)
+	if p == nil {
+		return
+	}
+	rel := s.release(w, r, p)
+	if rel == nil {
+		return
+	}
+	sess := s.session(r)
+	previous, err := store.MakeCurrent(r.Context(), s.db, p, rel.ID, sess.User.Actor())
+	if err != nil {
+		s.pageError(w, r, sess, err)
+		return
+	}
+	s.log.Info("release made current", "product", p.Name, "channel", rel.Channel, "version", rel.Version,
+		"previous", previous, "by", sess.User.Actor())
+	redirect(w, r, "/admin/products/"+p.Name,
+		fmt.Sprintf("%s serves %s again, instead of %s.", rel.Channel, rel.Version, previous))
+}
+
+func (s *Server) deleteRelease(w http.ResponseWriter, r *http.Request) {
+	p := s.adminProduct(w, r)
+	if p == nil {
+		return
+	}
+	rel := s.release(w, r, p)
+	if rel == nil {
+		return
+	}
+	sess := s.session(r)
+	if r.PostForm.Get("confirm") != "1" {
+		s.renderError(w, sess, http.StatusBadRequest, "Tick the box to delete the release.")
+		return
+	}
+	err := store.DeleteRelease(r.Context(), s.db, p, rel.ID, sess.User.Actor(), func(sha string) error {
+		// The database no longer knows the image, so a file left behind only takes space.
+		if err := os.Remove(s.imagePath(p.Name, sha)); err != nil {
+			s.log.Error("removing an unused image", "product", p.Name, "sha256", sha, "error", err.Error())
+		}
+		return nil
+	})
+	if errors.Is(err, store.ErrCurrent) {
+		s.renderError(w, sess, http.StatusConflict,
+			rel.Version+" is what "+rel.Channel+" serves, so it can't be deleted. Make another release current first.")
+		return
+	}
+	if err != nil {
+		s.pageError(w, r, sess, err)
+		return
+	}
+	s.log.Info("release deleted", "product", p.Name, "channel", rel.Channel, "version", rel.Version, "by", sess.User.Actor())
+	redirect(w, r, "/admin/products/"+p.Name, fmt.Sprintf("Deleted %s from %s.", rel.Version, rel.Channel))
+}
+
+type keyData struct {
+	Product, Name, Key string
+	Channels           []string
+}
+
+func (s *Server) createKey(w http.ResponseWriter, r *http.Request) {
+	p := s.adminProduct(w, r)
+	if p == nil {
+		return
+	}
+	sess := s.session(r)
+	var channels []string
+	for _, c := range strings.Split(r.PostForm.Get("channels"), ",") {
+		if c = strings.TrimSpace(c); c != "" {
+			channels = append(channels, c)
+		}
+	}
+	name := strings.TrimSpace(r.PostForm.Get("name"))
+	key, _, err := store.CreateAPIKey(r.Context(), s.db, p, name, channels, sess.User.Actor())
+	if err != nil {
+		// CreateAPIKey only refuses a bad name or channel, in words for people.
+		s.showProduct(w, r, p, http.StatusBadRequest, err.Error(), "")
+		return
+	}
+	s.log.Info("API key created", "product", p.Name, "name", name, "by", sess.User.Actor())
+	// Shown once, straight from the POST: never in a URL, a cookie or the log.
+	s.render(w, http.StatusOK, "key", view{Title: "New API key", Session: sess,
+		Data: keyData{Product: p.Name, Name: name, Key: key, Channels: channels}})
+}
+
+func (s *Server) revokeKey(w http.ResponseWriter, r *http.Request) {
+	p := s.adminProduct(w, r)
+	if p == nil {
+		return
+	}
+	sess := s.session(r)
+	id := r.PathValue("id")
+	owner, err := store.APIKeyProduct(r.Context(), s.db, id)
+	if errors.Is(err, store.ErrNotFound) || (err == nil && owner != p.Name) {
+		s.renderError(w, sess, http.StatusNotFound, p.Name+" has no such API key.")
+		return
+	}
+	if err == nil {
+		err = store.RevokeAPIKey(r.Context(), s.db, id, sess.User.Actor())
+	}
+	if errors.Is(err, store.ErrNotFound) {
+		redirect(w, r, "/admin/products/"+p.Name, "That key was revoked already.")
+		return
+	}
+	if err != nil {
+		s.pageError(w, r, sess, err)
+		return
+	}
+	s.log.Info("API key revoked", "product", p.Name, "key", id, "by", sess.User.Actor())
+	redirect(w, r, "/admin/products/"+p.Name, "Revoked the key "+id+". Uploads with it are refused from now on.")
+}

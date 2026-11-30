@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"mime"
+	"mime/multipart"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -90,6 +91,8 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 
 // form is what the multipart body held.
 type form struct {
+	// csrf is the admin interface's CSRF token; the API's form has none.
+	csrf     string
 	channel  string
 	manifest []byte
 	// image is a temporary file under the images folder, or nil; its size and SHA-256.
@@ -126,7 +129,7 @@ func (s *Server) doUpload(r *http.Request) (*uploaded, error) {
 		return nil, err
 	}
 
-	f, err := s.readForm(r)
+	f, err := s.readForm(r, false)
 	if f != nil {
 		defer f.close()
 	}
@@ -138,6 +141,16 @@ func (s *Server) doUpload(r *http.Request) (*uploaded, error) {
 	}
 	if !key.Allows(f.channel) {
 		return nil, fail(http.StatusForbidden, "forbidden", "this key can't upload to channel %s", f.channel)
+	}
+	return s.publishUpload(r, product, f, key.Actor())
+}
+
+// publishUpload runs the checks on an upload whose sender may publish to f.channel, and publishes
+// it. The API and the admin interface both come here.
+func (s *Server) publishUpload(r *http.Request, product *store.Product, f *form, actor string) (*uploaded, error) {
+	ctx := r.Context()
+	if !store.ValidChannel(f.channel) {
+		return nil, fail(http.StatusBadRequest, "channel-invalid", "channel must be 1–32 of A–Z, a–z, 0–9, _ and -")
 	}
 
 	// 1. The Manifest's form, and its signature being there.
@@ -210,7 +223,7 @@ func (s *Server) doUpload(r *http.Request) (*uploaded, error) {
 	downgrades, _ := m.DowngradeVersions()
 	rel := store.NewRelease{
 		Product: product, Channel: f.channel, Version: m.Version, SHA256: m.SHA256, Size: int64(m.Size),
-		Manifest: string(f.manifest), Downgrade: len(downgrades) > 0, UploadedBy: key.Actor(),
+		Manifest: string(f.manifest), Downgrade: len(downgrades) > 0, UploadedBy: actor,
 	}
 	published, err := store.Publish(ctx, s.db, rel, func() error { return s.placeImage(product.Name, m.SHA256, f) })
 	var conflict *store.Conflict
@@ -230,8 +243,9 @@ func (s *Server) doUpload(r *http.Request) (*uploaded, error) {
 }
 
 // readForm reads the multipart body, writing the image to a temporary file under the images
-// folder while hashing it. The body may be at most MAX_IMAGE_SIZE plus 64 KiB.
-func (s *Server) readForm(r *http.Request) (*form, error) {
+// folder while hashing it. The body may be at most MAX_IMAGE_SIZE plus 64 KiB. withCSRF allows
+// the admin interface's csrf field.
+func (s *Server) readForm(r *http.Request, withCSRF bool) (*form, error) {
 	ct, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if ct != "multipart/form-data" {
 		return nil, fail(http.StatusBadRequest, "form-invalid", "send multipart/form-data with channel, manifest and image")
@@ -257,8 +271,14 @@ func (s *Server) readForm(r *http.Request) (*form, error) {
 			return f, fail(http.StatusBadRequest, "form-invalid", "%s is in the form more than once", name)
 		}
 		seen[name] = true
-		switch name {
-		case "channel":
+		switch {
+		case name == "csrf" && withCSRF:
+			b, err := io.ReadAll(io.LimitReader(part, 129))
+			if err != nil {
+				return f, s.bodyError(err)
+			}
+			f.csrf = string(b)
+		case name == "channel":
 			b, err := io.ReadAll(io.LimitReader(part, 65))
 			if err != nil {
 				return f, s.bodyError(err)
@@ -267,7 +287,7 @@ func (s *Server) readForm(r *http.Request) (*form, error) {
 				return f, fail(http.StatusBadRequest, "channel-invalid", "channel is too long")
 			}
 			f.channel = string(b)
-		case "manifest":
+		case name == "manifest":
 			b, err := io.ReadAll(io.LimitReader(part, manifest.MaxSize+1))
 			if err != nil {
 				return f, s.bodyError(err)
@@ -275,8 +295,10 @@ func (s *Server) readForm(r *http.Request) (*form, error) {
 			if len(b) > manifest.MaxSize {
 				return f, fail(http.StatusBadRequest, "manifest-invalid", "the Manifest is over %d bytes", manifest.MaxSize)
 			}
-			f.manifest = b
-		case "image":
+			if len(b) > 0 {
+				f.manifest = b
+			}
+		case name == "image":
 			if err := s.receiveImage(f, part); err != nil {
 				return f, err
 			}
@@ -287,7 +309,7 @@ func (s *Server) readForm(r *http.Request) (*form, error) {
 	return f, nil
 }
 
-func (s *Server) receiveImage(f *form, part io.Reader) error {
+func (s *Server) receiveImage(f *form, part *multipart.Part) error {
 	dir := filepath.Join(s.cfg.DataDir, "images", ".incoming")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
@@ -306,6 +328,13 @@ func (s *Server) receiveImage(f *form, part io.Reader) error {
 	}
 	if n > s.cfg.MaxImageSize {
 		return fail(http.StatusRequestEntityTooLarge, "too-large", "the image is over %d bytes (MAX_IMAGE_SIZE)", s.cfg.MaxImageSize)
+	}
+	if n == 0 && part.FileName() == "" {
+		// A browser's file field with no file chosen: a promotion.
+		f.image.Close()
+		os.Remove(f.image.Name())
+		f.image = nil
+		return nil
 	}
 	if n == 0 {
 		return fail(http.StatusBadRequest, "image-mismatch", "the image is empty")

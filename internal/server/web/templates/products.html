@@ -1,0 +1,34 @@
+{{define "title"}}Products{{end}}
+{{define "content"}}
+<h1>Products</h1>
+<div class="panel">
+{{if .Data.Products}}
+<table>
+<thead><tr><th>Product</th><th>Channels</th><th>Device token</th><th>Created</th></tr></thead>
+<tbody>
+{{range .Data.Products}}
+<tr><td><a href="/admin/products/{{.Name}}">{{.Name}}</a></td><td>{{.Channels}}</td>
+<td>{{if .RequiresToken}}required{{else}}<span class="muted">none</span>{{end}}</td><td>{{date .CreatedAt}}</td></tr>
+{{end}}
+</tbody>
+</table>
+{{else}}
+<p class="muted">No products yet.</p>
+{{end}}
+</div>
+
+<div class="panel">
+<h2>New product</h2>
+<p class="muted">A product is one firmware. Devices use <code>{{.Data.PublicURL}}/&lt;product&gt;/</code> as their server, and check <code>&lt;channel&gt;.json</code> there.</p>
+<form method="post" action="/admin/products">
+  <input type="hidden" name="csrf" value="{{.Session.CSRF}}">
+  <div class="field"><label for="name">Name</label>
+    <input type="text" id="name" name="name" value="{{.Data.Name}}" required maxlength="32" pattern="[a-z0-9-]{1,32}">
+    <small>1–32 of a–z, 0–9 and -. It's part of the devices' address.</small></div>
+  <div class="field"><label for="public_key">Public Key</label>
+    <textarea id="public_key" name="public_key" required placeholder="-----BEGIN PUBLIC KEY-----">{{.Data.PublicKey}}</textarea>
+    <small>The ECDSA P-256 key the sketch passes to <code>setPublicKey()</code>. Every upload must be signed with its Signing Key.</small></div>
+  <button class="btn">Create product</button>
+</form>
+</div>
+{{end}}
