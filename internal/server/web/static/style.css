@@ -1,0 +1,100 @@
+/* The admin interface: the EspManager library's neutral look, light and dark following the
+   browser. No scripts: every page works with plain forms. */
+:root {
+  color-scheme: light dark;
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --radius: 10px;
+  --radius-sm: 6px;
+  --bg: #f4f5f7;
+  --surface: #ffffff;
+  --surface-2: #eef0f3;
+  --text: #1b1e23;
+  --muted: #5d6673;
+  --line: #dde1e6;
+  --accent: #2563eb;
+  --accent-text: #ffffff;
+  --ok: #15803d;
+  --warn: #b45309;
+  --bad: #b91c1c;
+  --shadow: 0 1px 2px rgba(0, 0, 0, .06), 0 2px 8px rgba(0, 0, 0, .05);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #111317;
+    --surface: #1b1e24;
+    --surface-2: #252932;
+    --text: #e8eaee;
+    --muted: #9aa3b0;
+    --line: #2e333c;
+    --accent: #5b8def;
+    --ok: #4ade80;
+    --warn: #f59e0b;
+    --bad: #f87171;
+    --shadow: none;
+  }
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { font: 15px/1.45 var(--font); background: var(--bg); color: var(--text); }
+a { color: var(--accent); }
+code, pre, .mono { font-family: var(--mono); font-size: 13px; }
+pre { white-space: pre-wrap; word-break: break-all; background: var(--surface-2);
+  padding: 10px 12px; border-radius: var(--radius-sm); margin: 8px 0; }
+h1 { font-size: 22px; margin: 0 0 16px; }
+h2 { font-size: 17px; margin: 0 0 12px; }
+h3 { font-size: 15px; margin: 16px 0 8px; }
+
+header.top { display: flex; align-items: center; gap: 16px; padding: 12px 20px;
+  background: var(--surface); border-bottom: 1px solid var(--line); }
+header.top .name { font-weight: 600; color: var(--text); text-decoration: none; }
+header.top nav { flex: 1; display: flex; gap: 16px; }
+header.top .who { color: var(--muted); font-size: 14px; }
+header.top form { margin: 0; }
+main { max-width: 1000px; margin: 0 auto; padding: 24px 20px 48px; }
+main.narrow { max-width: 420px; padding-top: 10vh; }
+
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+  padding: 16px; box-shadow: var(--shadow); margin-bottom: 16px; }
+.muted { color: var(--muted); }
+.ok { color: var(--ok); }
+.bad { color: var(--bad); }
+.note { font-size: 14px; background: var(--surface-2); border-radius: var(--radius-sm);
+  padding: 10px 12px; color: var(--muted); margin: 12px 0; }
+.message { border-radius: var(--radius-sm); padding: 10px 12px; margin: 0 0 16px;
+  border: 1px solid var(--line); background: var(--surface); }
+.message.error { border-color: var(--bad); color: var(--bad); }
+.message.done { border-color: var(--ok); }
+.tag { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 999px;
+  background: var(--surface-2); color: var(--muted); }
+.tag.current { background: var(--accent); color: var(--accent-text); }
+.tag.warn { color: var(--warn); }
+
+table { width: 100%; border-collapse: collapse; font-size: 14px; }
+th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 500; }
+tr:last-child td { border-bottom: 0; }
+
+.field { display: grid; gap: 4px; margin: 12px 0; }
+.field label { font-size: 14px; color: var(--muted); }
+.field small { color: var(--muted); font-size: 13px; }
+input[type=text], input[type=password], input[type=file], textarea {
+  width: 100%; padding: 9px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm);
+  background: var(--surface); color: inherit; font: inherit; }
+textarea { font-family: var(--mono); font-size: 13px; min-height: 120px; }
+input:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.check { display: flex; gap: 8px; align-items: flex-start; font-size: 14px; margin: 12px 0; }
+.row { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+form.inline { display: inline; margin: 0; }
+
+.btn { display: inline-block; border: 1px solid transparent; border-radius: var(--radius-sm);
+  padding: 8px 16px; background: var(--accent); color: var(--accent-text); font: inherit;
+  font-weight: 600; cursor: pointer; text-decoration: none; }
+.btn.secondary { background: var(--surface-2); color: var(--text); border-color: var(--line); }
+.btn.danger { background: var(--bad); color: var(--accent-text); }
+.btn.link { background: none; color: var(--accent); padding: 0; font-weight: 500; }
+.btn.block { display: block; width: 100%; text-align: center; }
+.or { text-align: center; color: var(--muted); margin: 16px 0; font-size: 14px; }
+.key { font-family: var(--mono); font-size: 14px; word-break: break-all; padding: 12px;
+  background: var(--surface-2); border-radius: var(--radius-sm); user-select: all; }

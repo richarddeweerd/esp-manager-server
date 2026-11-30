@@ -1,0 +1,19 @@
+{{define "title"}}Log in{{end}}
+{{define "content"}}
+<div class="panel">
+<h1>EspManager Update Server</h1>
+{{if .Data.OIDC}}
+<a class="btn block" href="/oidc/login?next={{.Data.Next}}">Log in with single sign-on</a>
+{{end}}
+{{if and .Data.OIDC .Data.Local}}<p class="or">or, when single sign-on is down</p>{{end}}
+{{if .Data.Local}}
+<form method="post" action="/login">
+  <input type="hidden" name="csrf" value="{{.Data.CSRF}}">
+  <input type="hidden" name="next" value="{{.Data.Next}}">
+  <div class="field"><label for="user">User</label><input type="text" id="user" name="user" autocomplete="username" required></div>
+  <div class="field"><label for="password">Password</label><input type="password" id="password" name="password" autocomplete="current-password" required></div>
+  <button class="btn {{if .Data.OIDC}}secondary {{end}}block">Log in with the break-glass account</button>
+</form>
+{{end}}
+</div>
+{{end}}

@@ -23,6 +23,11 @@ type Server struct {
 	log     *slog.Logger
 	handler http.Handler
 
+	// The admin interface's pages, the break-glass account's rate limit and OIDC logins.
+	pages      pages
+	loginLimit *rateLimit
+	oidc       oidcState
+
 	// Where TLS_MODE=acme listens: HTTPS, and plain HTTP for HTTP-01 challenges and redirects.
 	// Tests change them.
 	httpsAddr, challengeAddr string
@@ -30,11 +35,14 @@ type Server struct {
 
 // New returns a server for cfg, storing its data in db.
 func New(cfg *config.Config, db *sql.DB, log *slog.Logger) *Server {
-	s := &Server{cfg: cfg, db: db, log: log, httpsAddr: ":443", challengeAddr: ":80"}
+	s := &Server{cfg: cfg, db: db, log: log, httpsAddr: ":443", challengeAddr: ":80",
+		loginLimit: newRateLimit(loginAttempts, loginWindow)}
+	s.oidc.pending = map[string]oidcLogin{}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.healthz)
 	s.deviceRoutes(mux)
 	s.uploadRoutes(mux)
+	s.webRoutes(mux)
 	s.handler = s.logRequests(headers(mux))
 	return s
 }
