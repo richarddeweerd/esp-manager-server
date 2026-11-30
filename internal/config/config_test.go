@@ -87,7 +87,7 @@ func TestDefaults(t *testing.T) {
 	c := load(t, minimal)
 	if c.PublicURL.String() != "https://updates.example.com" || c.TLSMode != TLSACME ||
 		c.DataDir != "/data" || c.HTTPAddr != ":8080" || c.ACMECA != LetsEncrypt ||
-		c.MaxImageSize != 4<<20 || c.OIDC != nil || len(c.TrustedProxies) != 0 {
+		c.MaxImageSize != 4<<20 || c.OIDC != nil || len(c.TrustedProxies) != 0 || c.JournalMode != JournalWAL {
 		t.Errorf("unexpected defaults: %+v", c)
 	}
 	if !c.LocalLogin() || c.AdminUser != "admin" || !c.AdminPassword.Matches("correct horse") {
@@ -157,6 +157,7 @@ func TestRefuses(t *testing.T) {
 		{"relative DATA_DIR", minimal.with("DATA_DIR", "data"), "DATA_DIR must be an absolute path"},
 		{"bad ACME_EMAIL", minimal.with("ACME_EMAIL", "ops"), "ACME_EMAIL"},
 		{"http ACME_CA", minimal.with("ACME_CA", "http://ca.example.com/dir"), "ACME_CA"},
+		{"unknown SQLITE_JOURNAL_MODE", minimal.with("SQLITE_JOURNAL_MODE", "truncate"), "SQLITE_JOURNAL_MODE is \"truncate\""},
 		{"bad TRUSTED_PROXIES", minimal.with("TRUSTED_PROXIES", "10.0.0.0/8,proxy"), "\"proxy\" isn't an address"},
 		{"no login at all", env{"PUBLIC_URL": "https://updates.example.com"}, "no way to log in"},
 		{"plain ADMIN_PASSWORD", minimal.with("ADMIN_PASSWORD", "hunter2hunter2"), "ADMIN_PASSWORD is refused"},
@@ -215,6 +216,15 @@ func TestParseSize(t *testing.T) {
 	for _, in := range []string{"", "4MB", "4 M", "-1", "1.5MiB", "MiB", "99999999999999GiB"} {
 		if _, err := ParseSize(in); err == nil {
 			t.Errorf("ParseSize(%q) accepted", in)
+		}
+	}
+}
+
+func TestJournalMode(t *testing.T) {
+	for value, want := range map[string]string{"wal": JournalWAL, "WAL": JournalWAL, " delete ": JournalDelete,
+		"Delete": JournalDelete} {
+		if c := load(t, minimal.with("SQLITE_JOURNAL_MODE", value)); c.JournalMode != want {
+			t.Errorf("SQLITE_JOURNAL_MODE=%q gives %q, want %q", value, c.JournalMode, want)
 		}
 	}
 }

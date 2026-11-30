@@ -27,11 +27,16 @@ func manage(ctx context.Context, cmd string, args []string, e env) int {
 	if v, ok := e.getenv("DATA_DIR"); ok && strings.TrimSpace(v) != "" {
 		dataDir = strings.TrimSpace(v)
 	}
+	journalMode, err := config.JournalMode(e.getenv)
+	if err != nil {
+		fmt.Fprintf(e.stderr, "esp-manager-server: %v\n", err)
+		return exitConfig
+	}
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		fmt.Fprintf(e.stderr, "esp-manager-server: %v\n", err)
 		return exitFailed
 	}
-	db, err := store.Open(ctx, filepath.Join(dataDir, "server.db"))
+	db, err := store.Open(ctx, filepath.Join(dataDir, "server.db"), journalMode)
 	if err != nil {
 		fmt.Fprintf(e.stderr, "esp-manager-server: opening the database: %v\n", err)
 		return exitFailed
