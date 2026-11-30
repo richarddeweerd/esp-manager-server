@@ -1,0 +1,5 @@
+plain stable
+notes stable
+downgrade beta
+prerelease beta_2-x
+longnotes stable

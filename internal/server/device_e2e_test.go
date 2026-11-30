@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/sha256"
@@ -12,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -25,9 +27,9 @@ import (
 	"github.com/richarddeweerd/esp-manager-server/internal/store"
 )
 
-// A release signed by EspManager's sign-firmware.py (see testdata/signed/README.md), served the
-// way it is in production behind a TLS proxy, and fetched the way an EspManager device fetches
-// it: HTTPS only, no redirects, the token as a header, url resolved against the Manifest's URL,
+// A release signed by EspManager's sign-firmware.py (see testdata/signed/README.md), uploaded with
+// an API key and served the way it is in production behind a TLS proxy, then fetched the way an
+// EspManager device fetches it: HTTPS only, no redirects, the token as a header, url resolved against the Manifest's URL,
 // then the size, the SHA-256 and the signature over the Signed Statement checked.
 func TestADeviceInstallsASignedReleaseThroughATLSProxy(t *testing.T) {
 	read := func(name string) []byte {
@@ -51,15 +53,40 @@ func TestADeviceInstallsASignedReleaseThroughATLSProxy(t *testing.T) {
 	if err := store.SetDeviceToken(ctx, s.db, p.ID, "device-token-1"); err != nil {
 		t.Fatal(err)
 	}
-	f := &fixture{s: s, product: p}
-	sha := publishStored(t, f, "stable", "1.2.0", image, string(manifest))
-
 	// The server in proxy mode, plain HTTP, behind a reverse proxy that does TLS.
 	backend := httptest.NewServer(s.Handler())
 	defer backend.Close()
 	target, _ := url.Parse(backend.URL)
 	proxy := httptest.NewTLSServer(httputil.NewSingleHostReverseProxy(target))
 	defer proxy.Close()
+
+	// CI uploads the release sign-firmware.py wrote, with an API key, as curl -F would.
+	key, _, err := store.CreateAPIKey(ctx, s.db, p, "ci", []string{"stable"}, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var form bytes.Buffer
+	mw := multipart.NewWriter(&form)
+	mw.WriteField("channel", "stable")
+	w, _ := mw.CreateFormFile("manifest", "stable.json")
+	w.Write(manifest)
+	w, _ = mw.CreateFormFile("image", "firmware.bin")
+	w.Write(image)
+	mw.Close()
+	req, _ := http.NewRequest("POST", proxy.URL+"/api/v1/products/thermostat/releases", &form)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	req.Header.Set("Authorization", "Bearer "+key)
+	resp, err := proxy.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("upload: %s %s", resp.Status, answer)
+	}
+	sum := sha256.Sum256(image)
+	sha := hex.EncodeToString(sum[:])
 
 	device := proxy.Client()
 	device.CheckRedirect = func(*http.Request, []*http.Request) error {
@@ -120,37 +147,10 @@ func TestADeviceInstallsASignedReleaseThroughATLSProxy(t *testing.T) {
 	if int64(len(downloaded)) != m.Size || resp.ContentLength != m.Size {
 		t.Errorf("downloaded %d bytes (Content-Length %d), the Manifest says %d", len(downloaded), resp.ContentLength, m.Size)
 	}
-	sum := sha256.Sum256(downloaded)
-	if hex.EncodeToString(sum[:]) != m.SHA256 {
+	got := sha256.Sum256(downloaded)
+	if hex.EncodeToString(got[:]) != m.SHA256 {
 		t.Error("the image doesn't have the Manifest's SHA-256")
 	}
-}
-
-// publishStored is fixture.publish with a Manifest given as uploaded.
-func publishStored(t *testing.T, f *fixture, channel, version string, image []byte, manifest string) string {
-	t.Helper()
-	sum := sha256.Sum256(image)
-	sha := hex.EncodeToString(sum[:])
-	path := f.s.imagePath(f.product.Name, sha)
-	os.MkdirAll(filepath.Dir(path), 0o700)
-	if err := os.WriteFile(path, image, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	for _, q := range []struct {
-		sql  string
-		args []any
-	}{
-		{`INSERT INTO images (product_id, sha256, size, created_at) VALUES (?, ?, ?, 1)`, []any{f.product.ID, sha, len(image)}},
-		{`INSERT INTO releases (product_id, channel, version, sha256, manifest, uploaded_by, uploaded_at)
-			VALUES (?, ?, ?, ?, ?, 'test', 1)`, []any{f.product.ID, channel, version, sha, manifest}},
-		{`INSERT INTO channels (product_id, name, current_release_id, changed_at) VALUES (?, ?, last_insert_rowid(), 1)`,
-			[]any{f.product.ID, channel}},
-	} {
-		if _, err := f.s.db.Exec(q.sql, q.args...); err != nil {
-			t.Fatal(err)
-		}
-	}
-	return sha
 }
 
 // signedStatement is the espmgr-manifest-v1 Signed Statement, as the device builds it, for a

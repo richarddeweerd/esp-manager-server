@@ -1,0 +1,9 @@
+espmgr-manifest-v1
+version:1.0.3
+size:600
+sha256:2d8aded828c59d81e5de0026ba8518c4fa944c4a7166ac1ea270e9dc094c358d
+channel:beta
+minimumVersion:
+downgradeFrom:1.1.0,1.1.1
+notes:0
+

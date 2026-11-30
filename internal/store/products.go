@@ -9,7 +9,10 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
 	"time"
+
+	"github.com/richarddeweerd/esp-manager-server/internal/manifest"
 )
 
 // ErrNotFound is returned when a product, channel, release or image doesn't exist.
@@ -66,11 +69,15 @@ func (p *Product) TokenMatches(token string) bool {
 	return subtle.ConstantTimeCompare(sum[:], p.deviceToken) == 1
 }
 
-// CreateProduct adds a product.
+// CreateProduct adds a product; publicKeyPEM must be an ECDSA P-256 Public Key.
 func CreateProduct(ctx context.Context, db *sql.DB, name, publicKeyPEM string) (*Product, error) {
 	if err := CheckProductName(name); err != nil {
 		return nil, err
 	}
+	if _, err := manifest.ParsePublicKey(publicKeyPEM); err != nil {
+		return nil, fmt.Errorf("the Public Key: %w", err)
+	}
+	publicKeyPEM = strings.TrimSpace(publicKeyPEM) + "\n"
 	res, err := db.ExecContext(ctx,
 		`INSERT INTO products (name, public_key_pem, created_at) VALUES (?, ?, ?)`,
 		name, publicKeyPEM, time.Now().Unix())

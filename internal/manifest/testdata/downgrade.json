@@ -1,0 +1,8 @@
+{
+  "version": "1.0.3",
+  "url": "downgrade.bin",
+  "size": 600,
+  "sha256": "2d8aded828c59d81e5de0026ba8518c4fa944c4a7166ac1ea270e9dc094c358d",
+  "downgradeFrom": "1.1.0,1.1.1",
+  "manifestSignature": "MEUCIEMUFKA39fTI34QdI5x2LQ2IyV6kv6Zgnqp0/+ROFXeiAiEA5JM+c5N9b120Muk0INtPDieQHIa2F7BPP8QB3zrP+fM="
+}

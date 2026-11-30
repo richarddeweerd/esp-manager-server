@@ -26,7 +26,7 @@ func newServer(t *testing.T) (*Server, *bytes.Buffer) {
 	var logs bytes.Buffer
 	log := slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	cfg := &config.Config{PublicURL: &url.URL{Scheme: "https", Host: "updates.example.com"},
-		TLSMode: config.TLSProxy, HTTPAddr: ":0",
+		TLSMode: config.TLSProxy, HTTPAddr: ":0", MaxImageSize: config.DefaultMaxImageSize,
 		TrustedProxies: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}}
 	return New(cfg, db, log), &logs
 }
