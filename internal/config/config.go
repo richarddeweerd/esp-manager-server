@@ -66,6 +66,8 @@ type Config struct {
 	OIDC *OIDC
 
 	MaxImageSize int64
+	// JournalMode is SQLite's journal mode: JournalWAL, or JournalDelete for a DATA_DIR on NFS.
+	JournalMode string
 }
 
 // OIDC is the OIDC provider's configuration.
@@ -93,6 +95,27 @@ func (e *Error) Error() string {
 	return "invalid configuration:\n  - " + strings.Join(e.Problems, "\n  - ")
 }
 
+// SQLite journal modes, set with SQLITE_JOURNAL_MODE. WAL is faster and lets readers carry on
+// during a write, but needs shared memory, which network file systems such as NFS don't offer.
+const (
+	JournalWAL    = "wal"
+	JournalDelete = "delete"
+)
+
+// JournalMode reads SQLITE_JOURNAL_MODE. The server and the management commands both use it, so
+// they never open the database in different modes.
+func JournalMode(getenv Getenv) (string, error) {
+	v, _ := getenv("SQLITE_JOURNAL_MODE")
+	switch mode := strings.ToLower(strings.TrimSpace(v)); mode {
+	case "", JournalWAL:
+		return JournalWAL, nil
+	case JournalDelete:
+		return JournalDelete, nil
+	default:
+		return "", fmt.Errorf("SQLITE_JOURNAL_MODE is %q; it must be wal or delete", v)
+	}
+}
+
 // FromEnvironment reads the configuration from the process environment and the file system.
 func FromEnvironment() (*Config, error) { return Load(os.LookupEnv, os.ReadFile) }
 
@@ -105,6 +128,12 @@ func Load(getenv Getenv, readFile ReadFile) (*Config, error) {
 		ACMEEmail:    l.value("ACME_EMAIL", ""),
 		ACMECA:       l.value("ACME_CA", LetsEncrypt),
 		MaxImageSize: DefaultMaxImageSize,
+	}
+
+	if mode, err := JournalMode(getenv); err != nil {
+		l.problem("%v", err)
+	} else {
+		c.JournalMode = mode
 	}
 
 	c.TLSMode = TLSMode(l.value("TLS_MODE", string(TLSACME)))

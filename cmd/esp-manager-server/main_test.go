@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"net"
 	"net/http"
 	"os"
@@ -208,7 +209,7 @@ func TestManagementCommands(t *testing.T) {
 		t.Errorf("set-device-token: %d %q", code, out)
 	}
 
-	db, err := store.Open(context.Background(), filepath.Join(dataDir, "server.db"))
+	db, err := store.Open(context.Background(), filepath.Join(dataDir, "server.db"), "wal")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,5 +239,29 @@ func TestManagementCommands(t *testing.T) {
 	db.QueryRow(`SELECT count(*) FROM audit_log WHERE actor = 'command line'`).Scan(&actions)
 	if actions != 4 {
 		t.Errorf("%d audit entries, want 4 (product, key, token, revoke)", actions)
+	}
+}
+
+func TestManagementCommandsUseTheServersJournalMode(t *testing.T) {
+	dataDir := t.TempDir()
+	key := filepath.Join("..", "..", "internal", "server", "testdata", "signed", "public.pem")
+	e, _, stderr := testEnv(map[string]string{"DATA_DIR": dataDir, "SQLITE_JOURNAL_MODE": "delete"})
+	if code := run(context.Background(), []string{"add-product", "thermostat", key}, e); code != exitOK {
+		t.Fatalf("add-product: %d %q", code, stderr)
+	}
+	// WAL mode is recorded in the file, so a plain connection sees it after the command.
+	raw, err := sql.Open("sqlite", filepath.Join(dataDir, "server.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	var mode string
+	if err := raw.QueryRow(`PRAGMA journal_mode`).Scan(&mode); err != nil || mode != "delete" {
+		t.Errorf("journal mode %q (%v) after a command with SQLITE_JOURNAL_MODE=delete", mode, err)
+	}
+	e, _, stderr = testEnv(map[string]string{"DATA_DIR": dataDir, "SQLITE_JOURNAL_MODE": "memory"})
+	if code := run(context.Background(), []string{"revoke-key", "abc"}, e); code != exitConfig ||
+		!strings.Contains(stderr.String(), "SQLITE_JOURNAL_MODE") {
+		t.Errorf("an unknown journal mode: %d %q", code, stderr)
 	}
 }

@@ -18,7 +18,7 @@ import (
 
 func newServer(t *testing.T) (*Server, *bytes.Buffer) {
 	t.Helper()
-	db, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "server.db"))
+	db, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "server.db"), "wal")
 	if err != nil {
 		t.Fatal(err)
 	}

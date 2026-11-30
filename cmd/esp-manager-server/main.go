@@ -138,7 +138,7 @@ func serve(ctx context.Context, e env) int {
 	}
 	// Uploads that were being received when the server last stopped.
 	os.RemoveAll(filepath.Join(cfg.DataDir, "images", ".incoming"))
-	db, err := store.Open(ctx, filepath.Join(cfg.DataDir, "server.db"))
+	db, err := store.Open(ctx, filepath.Join(cfg.DataDir, "server.db"), cfg.JournalMode)
 	if err != nil {
 		fmt.Fprintf(e.stderr, "esp-manager-server: opening the database: %v\n", err)
 		return exitFailed
@@ -147,7 +147,7 @@ func serve(ctx context.Context, e env) int {
 	schema, _ := store.Version(ctx, db)
 
 	log.Info("starting", "version", version, "public_url", cfg.PublicURL.String(),
-		"tls_mode", string(cfg.TLSMode), "data_dir", cfg.DataDir, "schema_version", schema,
+		"tls_mode", string(cfg.TLSMode), "data_dir", cfg.DataDir, "journal_mode", cfg.JournalMode, "schema_version", schema,
 		"local_login", cfg.LocalLogin(), "oidc_login", cfg.OIDC != nil)
 
 	err = server.New(cfg, db, log).Run(ctx, e.ready)

@@ -64,20 +64,31 @@ func readMigrations(fsys fs.FS, dir string) ([]Migration, error) {
 	return out, nil
 }
 
-// Open opens (creating it if needed) the database at file, in WAL mode with foreign keys on,
-// and runs the migrations it lacks.
-func Open(ctx context.Context, file string) (*sql.DB, error) {
+// Open opens (creating it if needed) the database at file with foreign keys on, and runs the
+// migrations it lacks. journalMode is "wal" or "delete" (config.JournalWAL, config.JournalDelete):
+// delete for a file on NFS, where WAL's shared memory doesn't work.
+func Open(ctx context.Context, file, journalMode string) (*sql.DB, error) {
 	migrations, err := Migrations()
 	if err != nil {
 		return nil, err
 	}
-	return open(ctx, file, migrations)
+	return open(ctx, file, journalMode, migrations)
 }
 
-func open(ctx context.Context, file string, migrations []Migration) (*sql.DB, error) {
+func open(ctx context.Context, file, journalMode string, migrations []Migration) (*sql.DB, error) {
+	var pragmas []string
+	switch journalMode {
+	case "wal":
+		// NORMAL is safe against power loss in WAL mode; only the last commits can be lost.
+		pragmas = []string{"journal_mode(WAL)", "synchronous(NORMAL)"}
+	case "delete":
+		// In rollback mode only FULL is.
+		pragmas = []string{"journal_mode(DELETE)", "synchronous(FULL)"}
+	default:
+		return nil, fmt.Errorf("journal mode %q: it must be wal or delete", journalMode)
+	}
 	q := url.Values{}
-	for _, p := range []string{"journal_mode(WAL)", "foreign_keys(1)", "busy_timeout(5000)",
-		"synchronous(NORMAL)"} {
+	for _, p := range append(pragmas, "foreign_keys(1)", "busy_timeout(5000)") {
 		q.Add("_pragma", p)
 	}
 	q.Set("_txlock", "immediate")
