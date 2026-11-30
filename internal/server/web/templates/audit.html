@@ -1,0 +1,27 @@
+{{define "title"}}{{.Title}}{{end}}
+{{define "content"}}
+<h1>Audit log{{if .Data.Product}} · <a href="/admin/products/{{.Data.Product}}">{{.Data.Product}}</a>{{end}}</h1>
+<p class="muted">Logins and every change, newest first, kept for 400 days.{{if .Data.Product}} <a href="/admin/audit">All products</a>{{end}}</p>
+<div class="panel">
+{{if .Data.Entries}}
+<table>
+<thead><tr><th>When</th><th>Who</th><th>What</th>{{if not .Data.Product}}<th>Product</th>{{end}}<th>Details</th></tr></thead>
+<tbody>
+{{$all := not .Data.Product}}
+{{range .Data.Entries}}
+<tr>
+  <td class="nowrap">{{datetime .At}}</td>
+  <td>{{.Actor}}</td>
+  <td>{{.Action}}</td>
+  {{if $all}}<td>{{if .Product}}<a href="/admin/audit?product={{.Product}}">{{.Product}}</a>{{end}}</td>{{end}}
+  <td class="muted">{{join .Detail "; "}}</td>
+</tr>
+{{end}}
+</tbody>
+</table>
+{{if .Data.Older}}<p><a href="{{.Data.Older}}">Older entries</a></p>{{end}}
+{{else}}
+<p class="muted">Nothing yet.</p>
+{{end}}
+</div>
+{{end}}

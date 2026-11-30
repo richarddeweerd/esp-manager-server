@@ -11,7 +11,7 @@
 {{if .Session}}
 <header class="top">
   <a class="name" href="/admin/products">EspManager Update Server</a>
-  <nav><a href="/admin/products">Products</a></nav>
+  <nav><a href="/admin/products">Products</a> <a href="/admin/audit">Audit log</a></nav>
   <span class="who">{{.Session.User.Display}}</span>
   <form method="post" action="/logout"><input type="hidden" name="csrf" value="{{.Session.CSRF}}"><button class="btn link">Log out</button></form>
 </header>

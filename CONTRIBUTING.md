@@ -40,7 +40,14 @@ Two ways in:
 
 Sessions are kept in the database for 12 hours without a request, in a `__Host-` cookie (`Secure`, `HttpOnly`, `SameSite=Lax`); every form carries the session's CSRF token, and a form another site sends is refused. Everything people do is written to the audit log.
 
-Browsers refuse `Secure` cookies over plain HTTP except on `localhost`, so locally open `http://localhost:8080/login` rather than `127.0.0.1`.
+Forms are only accepted from `PUBLIC_URL`'s origin, and the cookies are `Secure`, so to log in locally put an HTTPS proxy in front at that address, for example Caddy with its own local certificate:
+
+```bash
+export PUBLIC_URL=https://localhost:8443 TRUSTED_PROXIES=127.0.0.1
+caddy reverse-proxy --from https://localhost:8443 --to 127.0.0.1:8080
+```
+
+and open `https://localhost:8443/login`. For OpenID Connect, register `https://localhost:8443/oidc/callback` as a redirect URI.
 
 ### Products, keys and uploads from the command line
 
@@ -76,13 +83,15 @@ builds the image without a Docker daemon: `tools/buildimage` puts the static `li
 
 ## Layout
 
-- `cmd/esp-manager-server/`: the command: `serve`, `hash-password`, `healthcheck`, `version`, and the product and key commands.
+- `cmd/esp-manager-server/`: the command: `serve`, `hash-password`, `healthcheck`, `version`, the product and key commands, `backup` and `restore`.
 - `internal/config/`: the environment variables, checked all at once at start-up.
 - `internal/manifest/`: Manifests and SemVer read as the device reads them, the Signed Statement, signature checks.
 - `internal/password/`: argon2id hashes for the local break-glass account.
 - `internal/store/`: the SQLite database and its migrations, numbered SQL files in `migrations/`. A migration that has been released is never changed; add a new one.
-- `internal/server/`: the HTTP routes: devices, the upload API, the admin interface and login (pages and stylesheet in `web/`).
+- `internal/server/`: the HTTP routes: devices, the upload API, the admin interface and login (pages and stylesheet in `web/`), and the counts and purge that run in the background.
+- `internal/backup/`: `backup` and `restore`.
 - `tools/buildimage/`: builds and copies the image.
+- `examples/`: the compose files and CI examples the README refers to.
 - `scripts/`: the checks, the image build and the release copy, which CI calls.
 
 ## Code

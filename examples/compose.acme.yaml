@@ -1,0 +1,40 @@
+# esp-manager-server on its own, with a Let's Encrypt certificate it gets and renews itself.
+# The host name in PUBLIC_URL must point at this machine, and ports 80 and 443 must reach it.
+#
+#   echo 'a long admin password' > admin-password && chmod 644 admin-password
+#   docker compose -f compose.acme.yaml up -d
+services:
+  esp-manager-server:
+    image: ghcr.io/richarddeweerd/esp-manager-server:0.1
+    restart: unless-stopped
+    ports:
+      - "80:80"    # certificate checks, and redirects to HTTPS
+      - "443:443"
+    environment:
+      PUBLIC_URL: https://updates.example.com
+      TLS_MODE: acme
+      ACME_EMAIL: you@example.com            # optional: Let's Encrypt's expiry warnings
+      ADMIN_USER: admin
+      ADMIN_PASSWORD_FILE: /run/secrets/admin-password
+      # Log in with Authelia or another OpenID Connect provider as well (see the README):
+      # OIDC_ISSUER: https://auth.example.com
+      # OIDC_CLIENT_ID: esp-manager-server
+      # OIDC_CLIENT_SECRET_FILE: /run/secrets/oidc-client-secret
+      # OIDC_ADMIN_GROUP: firmware-admins
+    secrets:
+      - admin-password
+      # - oidc-client-secret
+    volumes:
+      - data:/data
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/esp-manager-server", "healthcheck"]
+      interval: 30s
+
+secrets:
+  admin-password:
+    file: ./admin-password
+  # oidc-client-secret:
+  #   file: ./oidc-client-secret
+
+volumes:
+  data:

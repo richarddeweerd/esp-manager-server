@@ -98,3 +98,5 @@ form.inline { display: inline; margin: 0; }
 .or { text-align: center; color: var(--muted); margin: 16px 0; font-size: 14px; }
 .key { font-family: var(--mono); font-size: 14px; word-break: break-all; padding: 12px;
   background: var(--surface-2); border-radius: var(--radius-sm); user-select: all; }
+.nowrap { white-space: nowrap; }
+th.num, td.num { text-align: right; white-space: nowrap; }

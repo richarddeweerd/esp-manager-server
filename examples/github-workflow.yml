@@ -1,0 +1,43 @@
+# Publish each tagged build to the beta channel of an esp-manager-server.
+# Copy to .github/workflows/publish.yml.
+#
+# Repository secrets (Settings → Secrets and variables → Actions):
+#   SIGNING_KEY   the contents of the Signing Key from sign-firmware.py new-key
+#   UPDATES_KEY   an API key for this product, made on its page in the admin interface
+name: Publish firmware
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+env:
+  UPDATE_SERVER: https://updates.example.com
+  PRODUCT: thermostat
+  ESPMANAGER_VERSION: v0.7.0   # the EspManager release whose sign-firmware.py to use
+
+jobs:
+  publish-beta:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install platformio && pio run -e esp32dev
+      - name: Sign and upload
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          UPDATES_KEY: ${{ secrets.UPDATES_KEY }}
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          IMAGE=.pio/build/esp32dev/firmware.bin
+          curl -fsSL -o sign-firmware.py \
+            "https://raw.githubusercontent.com/richarddeweerd/esp-manager/${ESPMANAGER_VERSION}/scripts/sign-firmware.py"
+          umask 077
+          printf '%s\n' "$SIGNING_KEY" > signing-key.pem
+          python3 sign-firmware.py sign --key signing-key.pem --version "$VERSION" --channel beta \
+            --notes "Built from ${GITHUB_SHA::8}" --out beta.json "$IMAGE"
+          rm signing-key.pem
+          curl --fail-with-body -H "Authorization: Bearer ${UPDATES_KEY}" \
+            -F channel=beta -F manifest=@beta.json -F image=@"$IMAGE" \
+            "${UPDATE_SERVER}/api/v1/products/${PRODUCT}/releases"

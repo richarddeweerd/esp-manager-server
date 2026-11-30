@@ -1,0 +1,31 @@
+# Publish each tagged build to the beta channel of an esp-manager-server.
+#
+# CI/CD variables (Settings → CI/CD → Variables), both protected, so only protected tags see
+# them (protect v* tags under Settings → Repository):
+#   SIGNING_KEY   type "File", visible: the Signing Key from sign-firmware.py new-key (a PEM has
+#                 several lines, so GitLab can't mask it)
+#   UPDATES_KEY   masked: an API key for this product, made on its page in the admin interface
+# The server and product:
+variables:
+  UPDATE_SERVER: https://updates.example.com
+  PRODUCT: thermostat
+  # The EspManager release whose sign-firmware.py to use.
+  ESPMANAGER_VERSION: v0.7.0
+
+publish-beta:
+  stage: deploy
+  image: python:3.13
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+/
+  needs:
+    - job: build              # your build job, which keeps .pio/build/<env>/firmware.bin
+      artifacts: true
+  script:
+    - VERSION="${CI_COMMIT_TAG#v}"
+    - curl -fsSL -o sign-firmware.py
+        "https://raw.githubusercontent.com/richarddeweerd/esp-manager/${ESPMANAGER_VERSION}/scripts/sign-firmware.py"
+    - python3 sign-firmware.py sign --key "$SIGNING_KEY" --version "$VERSION" --channel beta
+        --notes "Built from ${CI_COMMIT_SHORT_SHA}" --out beta.json .pio/build/esp32dev/firmware.bin
+    - curl --fail-with-body -H "Authorization: Bearer ${UPDATES_KEY}"
+        -F channel=beta -F manifest=@beta.json -F image=@.pio/build/esp32dev/firmware.bin
+        "${UPDATE_SERVER}/api/v1/products/${PRODUCT}/releases"

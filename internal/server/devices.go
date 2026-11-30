@@ -92,6 +92,7 @@ func (s *Server) manifest(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 	if r.Method != http.MethodHead {
 		w.Write(body)
+		s.counts.Add(p.ID, store.CountManifest, channel)
 	}
 }
 
@@ -149,7 +150,12 @@ func (s *Server) image(w http.ResponseWriter, r *http.Request) {
 	h.Set("ETag", `"`+sha+`"`)
 	// ServeContent sets Content-Length and answers HEAD, Range and If-None-Match; a zero time
 	// leaves out Last-Modified, which an immutable name doesn't need.
-	http.ServeContent(w, r, "", time.Time{}, f)
+	rec := &statusRecorder{ResponseWriter: w}
+	http.ServeContent(rec, r, "", time.Time{}, f)
+	// Only whole downloads count: not HEAD, a 304 or a part asked for with Range.
+	if r.Method == http.MethodGet && rec.status == http.StatusOK {
+		s.counts.Add(p.ID, store.CountImage, sha)
+	}
 }
 
 func (s *Server) imagePath(product, sha string) string {

@@ -2,14 +2,17 @@
 {{define "content"}}
 {{$csrf := .Session.CSRF}}{{$p := .Data.Product.Name}}
 <h1>{{$p}}</h1>
-<p class="muted">Devices: <code>esp.updates().setServer("{{.Data.PublicURL}}/{{$p}}/");</code></p>
+<p class="muted">Devices: <code>esp.updates().setServer("{{.Data.PublicURL}}/{{$p}}/");</code> · <a href="/admin/audit?product={{$p}}">Audit log</a></p>
 
 <div class="panel">
 <h2>Channels</h2>
+<p class="muted">Counts are per UTC day, with no addresses kept: a device checking for updates fetches the Manifest; a download is an image sent whole. Releases that share an image share its downloads.</p>
+{{$downloads := .Data.Downloads}}
 {{range .Data.Channels}}
 <h3>{{.Name}} <span class="muted">· serves {{if .Current}}{{.Current.Version}}{{else}}nothing{{end}} since {{datetime .ChangedAt}}</span></h3>
+{{with index $.Data.Fetches .Name}}<p class="muted">Manifest fetches: {{.Today}} today · {{.Week}} in 7 days · {{.Month}} in 30 days</p>{{end}}
 <table>
-<thead><tr><th>Version</th><th>Uploaded</th><th>By</th><th>Image</th><th></th></tr></thead>
+<thead><tr><th>Version</th><th>Uploaded</th><th>By</th><th>Image</th><th class="num" title="Today / 30 days">Downloads</th><th></th></tr></thead>
 <tbody>
 {{range .History}}
 <tr>
@@ -19,6 +22,7 @@
   <td>{{datetime .UploadedAt}}</td>
   <td>{{.UploadedBy}}</td>
   <td class="mono" title="{{.SHA256}}">{{short .SHA256}} · {{bytes .Size}}</td>
+  <td class="num">{{with index $downloads .SHA256}}{{.Today}} / {{.Month}}{{else}}<span class="muted">0 / 0</span>{{end}}</td>
   <td><a href="/admin/products/{{$p}}/releases/{{.ID}}">Details</a></td>
 </tr>
 {{end}}

@@ -2,25 +2,228 @@
 
 A ready-made **Update Server** for [EspManager](https://github.com/richarddeweerd/esp-manager), the Arduino library for ESP32 that handles Wi-Fi provisioning, device settings and firmware updates.
 
-> **Status: in development.** Nothing has been released yet, and the details below may still change. Until the first release, any HTTPS server that serves files can be your Update Server: see [Setting up an Update Server](https://github.com/richarddeweerd/esp-manager/blob/main/docs/update-server.md) in the EspManager repository.
-
-## What it will do
-
 EspManager devices check an Update Server for a signed Manifest (`<server><channel>.json`) and download the firmware image it names. esp-manager-server serves exactly that, and adds what a folder of files doesn't have:
 
-- **A Docker image** on the GitHub Container Registry, with one volume for all its data.
+- **A Docker image**, `ghcr.io/richarddeweerd/esp-manager-server`, with one volume for all its data.
 - **HTTPS** with a Let's Encrypt certificate it gets and renews itself, or plain HTTP behind a reverse proxy that does TLS.
 - **Several products and channels** on one server, such as `thermostat/stable` and `thermostat/beta`.
-- **An admin interface** to upload new firmware, see each channel's history, make an earlier release current again and delete old ones. Login through OIDC (for example Authelia), plus one local account for emergencies, set through environment variables.
+- **An admin interface** to upload firmware, see each channel's history, make an earlier release current again and delete old ones. Log in through OpenID Connect (Authelia, Keycloak, …), with a local account for when that's down.
 - **Uploads from CI** with API keys, each limited to one product and optionally some of its channels.
-- **Checks before publishing**: an upload is refused unless its image matches the Manifest and the Manifest's signature verifies with the product's Public Key for the channel it's published on. A Manifest signed for the wrong channel, with the wrong key, or for another image never reaches a device.
-- **Download counts** per release and Manifest fetches per channel, without storing anything about devices.
+- **Checks before publishing**: an upload is refused unless its image matches the Manifest and the Manifest's signature verifies with the product's Public Key for the channel it goes on. A Manifest signed for another channel, with another key, or for another image never reaches a device.
+- **Counts** of Manifest fetches per channel and downloads per image, per day, without storing anything about devices, and an **audit log** of who changed what.
 
 The server never holds your Signing Key. You sign each release where you build it, with EspManager's `scripts/sign-firmware.py`, and upload the image and its signed Manifest. Someone who takes over the server can hold back updates, but can't make your devices install anything you didn't sign.
 
-## Requirements
+Contents: [Quick start](#quick-start) · [Running it](#running-it) · [Settings](#settings) · [Logging in](#logging-in) · [Publishing firmware](#publishing-firmware) · [Uploads from CI](#uploads-from-ci) · [Devices](#devices) · [Backup and restore](#backup-and-restore) · [Upgrading](#upgrading)
 
-Devices running EspManager 0.7.0 or later, which sign the version and channel along with the image. Devices on 0.6.0 keep working with Manifests that carry the older image signature too, which `sign-firmware.py` writes by default.
+## Quick start
+
+You need a host name that points at a machine with Docker, reachable from the internet on ports 80 and 443 (Let's Encrypt checks it there), and Python 3 with `openssl` where you build firmware.
+
+1. Start the server, with an admin password of at least 12 characters in a file:
+
+   ```bash
+   mkdir esp-manager-server && cd esp-manager-server
+   printf '%s\n' 'a long admin password' > admin-password && chmod 644 admin-password
+   docker run -d --name esp-manager-server --restart unless-stopped \
+     -p 80:80 -p 443:443 -v esp-manager-data:/data \
+     -v "$PWD/admin-password:/run/secrets/admin-password:ro" \
+     -e PUBLIC_URL=https://updates.example.com -e TLS_MODE=acme \
+     -e ADMIN_USER=admin -e ADMIN_PASSWORD_FILE=/run/secrets/admin-password \
+     ghcr.io/richarddeweerd/esp-manager-server:0.1
+   ```
+
+   The first HTTPS request gets the certificate, which takes a few seconds.
+
+2. Make a Signing Key where you build firmware. Keep it secret and out of your repository:
+
+   ```bash
+   curl -fsSLO https://raw.githubusercontent.com/richarddeweerd/esp-manager/v0.7.0/scripts/sign-firmware.py
+   python3 sign-firmware.py new-key signing-key.pem > public-key.pem
+   ```
+
+3. Open `https://updates.example.com/admin/`, log in as `admin`, and create a product, say `thermostat`, with the contents of `public-key.pem`.
+
+4. Point the sketch at it, and build version 1.0.0:
+
+   ```cpp
+   esp.setFirmwareVersion("1.0.0");
+   esp.updates().setServer("https://updates.example.com/thermostat/");
+   esp.updates().setPublicKey(PUBLIC_KEY_PEM);  // the contents of public-key.pem
+   esp.updates().setAutoCheck(true);
+   ```
+
+5. Build 1.1.0, sign it for the `stable` channel, and upload `stable.json` and the image on the product's page:
+
+   ```bash
+   python3 sign-firmware.py sign --key signing-key.pem --version 1.1.0 --channel stable \
+     --notes "First update" .pio/build/esp32dev/firmware.bin   # writes stable.json next to it
+   ```
+
+Devices on 1.0.0 find 1.1.0 at their next check.
+
+## Running it
+
+The image runs the server as user 65532, with all its data in `/data`: a SQLite database, the images, and in `acme` mode the certificate. Give `/data` a volume. A Docker named volume works as is; a folder from the host must belong to 65532 (`chown 65532:65532`).
+
+There are two ways to serve HTTPS, set by `TLS_MODE`:
+
+- **`acme`**: the server answers HTTPS on 443 itself, with a Let's Encrypt certificate for the host in `PUBLIC_URL`, and uses port 80 for Let's Encrypt's checks and to send browsers to HTTPS. Ports 80 and 443 must reach it from the internet. [`examples/compose.acme.yaml`](examples/compose.acme.yaml) runs it with Docker Compose.
+- **`proxy`**: the server answers plain HTTP on 8080 (`HTTP_ADDR`), and your reverse proxy does HTTPS for `PUBLIC_URL` and sends everything on. Set `TRUSTED_PROXIES` to the proxy's address, so the log and the login rate limit see the real client. [`examples/compose.proxy.yaml`](examples/compose.proxy.yaml) has Caddy in front of it. The proxy must allow uploads as large as `MAX_IMAGE_SIZE`, and must not cache `*.json` (the server says `no-cache`).
+
+`PUBLIC_URL` is what devices and browsers use, so it's always `https://`, in both modes. Absolute links and the OpenID Connect redirect are built from it, and forms from any other origin are refused, so the admin interface only works when reached through that address.
+
+Kubernetes works the same way as `proxy` with an Ingress or Gateway in front. Use one replica with a `Recreate` strategy, since the database is a file on the volume. On NFS, set `SQLITE_JOURNAL_MODE=delete`.
+
+The server logs JSON lines to standard output: one per request (without query strings), plus logins, changes and problems. `esp-manager-server healthcheck` exits 0 when `/healthz` answers; the compose files use it.
+
+## Settings
+
+All settings are environment variables. Each secret can instead be given as `<NAME>_FILE`, the path of a file that holds it, which suits Docker and Kubernetes secrets. At start-up the server checks them all and lists every problem at once (exit code 3).
+
+| Variable | Default | |
+|---|---|---|
+| `PUBLIC_URL` | required | The server's address for devices and browsers, `https://` plus host, and a port only in `proxy` mode. |
+| `TLS_MODE` | `acme` | `acme` or `proxy`, see [Running it](#running-it). |
+| `HTTP_ADDR` | `:8080` | Where `proxy` mode listens. |
+| `TRUSTED_PROXIES` | none | Addresses or CIDR ranges, comma-separated, whose `X-Forwarded-For` is believed. |
+| `ACME_EMAIL` | none | Given to Let's Encrypt for expiry warnings. |
+| `ACME_CA` | Let's Encrypt | The ACME directory URL of another certificate authority. |
+| `DATA_DIR` | `/data` | Where the database and images are kept. |
+| `SQLITE_JOURNAL_MODE` | `wal` | `delete` for volumes on NFS or other network file systems, where `wal` isn't safe. |
+| `MAX_IMAGE_SIZE` | `4MiB` | The largest image an upload may have, from `64KiB` to `32MiB`. |
+| `ADMIN_USER` | none | The name of the local account. |
+| `ADMIN_PASSWORD_FILE` | none | A file holding its password, at least 12 characters, hashed at start-up. |
+| `ADMIN_PASSWORD_HASH` | none | Or its argon2id hash, from `esp-manager-server hash-password`. A plain `ADMIN_PASSWORD` is refused. |
+| `OIDC_ISSUER` | none | The OpenID Connect provider's issuer URL. |
+| `OIDC_CLIENT_ID` | none | The client registered there. |
+| `OIDC_CLIENT_SECRET` | none | Its secret (a secret: `_FILE` works). |
+| `OIDC_ADMIN_GROUP` | none | Only members of this group get in. Required with OpenID Connect. |
+| `OIDC_GROUPS_CLAIM` | `groups` | The claim that lists a user's groups. |
+
+At least one way to log in is required: the local account, OpenID Connect, or both.
+
+## Logging in
+
+**OpenID Connect** is the everyday way in. Register a confidential client with the provider:
+
+- redirect URI `<PUBLIC_URL>/oidc/callback`
+- scopes `openid profile email groups`
+- the authorization code flow, with PKCE (S256)
+- `client_secret_basic` or `client_secret_post`
+
+and give the server its ID, secret and the group whose members may log in. With [Authelia](https://www.authelia.com/), the client looks like this (generate the secret and its digest with `authelia crypto hash generate pbkdf2 --variant sha512 --random --random.length 72 --random.charset rfc3986`):
+
+```yaml
+identity_providers:
+  oidc:
+    clients:
+      - client_id: esp-manager-server
+        client_name: EspManager Update Server
+        client_secret: '$pbkdf2-sha512$...'   # the digest; the server gets the plain secret
+        public: false
+        authorization_policy: two_factor
+        consent_mode: implicit
+        require_pkce: true
+        pkce_challenge_method: S256
+        redirect_uris:
+          - https://updates.example.com/oidc/callback
+        scopes: [openid, profile, email, groups]
+        response_types: [code]
+        grant_types: [authorization_code]
+        token_endpoint_auth_method: client_secret_basic
+```
+
+Authelia leaves the groups out of the ID token by default; the server then reads them from the userinfo endpoint, so no claims policy is needed. The provider is looked up at the first login, so the server starts while it's down.
+
+**The local account** (`ADMIN_USER`) is for when the provider is down, or for a server without one. It has its own form on the login page, and allows 5 attempts a minute per address.
+
+A session lasts 12 hours without a request. Every page is sent with a strict Content-Security-Policy and no scripts, and every form must come from the server's own page.
+
+## Publishing firmware
+
+Each **product** has its own Public Key, its devices' address (`<PUBLIC_URL>/<product>/`), its channels, an optional device token and its API keys. A product's name is 1–32 lower-case letters, digits and hyphens, other than the server's own paths (`admin`, `api` and the like).
+
+A **release** is an image and its Manifest on one channel. Upload them on the product's page or [from CI](#uploads-from-ci). The server checks, before anything is published:
+
+- the Manifest reads the way an EspManager device reads it, and its `manifestSignature` verifies with the product's Public Key **for the channel it's uploaded to**;
+- the image's size and SHA-256 are those in the Manifest, and it's no larger than `MAX_IMAGE_SIZE`;
+- the version is new on that channel and newer than the channel's current release, unless the Manifest is a signed downgrade (`sign-firmware.py sign --downgrade-from`).
+
+A release passes all of them or nothing changes. The server rewrites only the Manifest's `url`, which isn't signed, to `images/<sha256>.bin`, and never signs anything itself.
+
+**Promoting** a release from `beta` to `stable` is another upload: sign the same image for `stable` and upload only the Manifest. The server already has the image.
+
+**History**: each channel keeps every release uploaded to it. *Make current* on a release's page serves it again, for example to stop an update that turned out bad. Devices that already installed the newer version keep it, since they never install an older one unless you sign a downgrade for it; the page explains this. A release no channel serves can be deleted; its image goes once no release uses it.
+
+The product page shows, per UTC day, how often each channel's Manifest was fetched (devices checking for updates) and how often each image was downloaded whole. No addresses or device details are kept. The **audit log** (in the menu, and per product) lists logins, uploads, *Make current*, deletes, and token and key changes, with who did them. Counts and audit entries are kept for 400 days.
+
+## Uploads from CI
+
+Make an API key on the product's page. It's shown once, works only for that product, and can be limited to some channels, so a CI job can publish to `beta` while `stable` stays a decision for a person. Then:
+
+```bash
+python3 sign-firmware.py sign --key signing-key.pem --version 1.2.0 --channel beta firmware.bin
+curl --fail-with-body -H "Authorization: Bearer $UPDATES_KEY" \
+  -F channel=beta -F manifest=@beta.json -F image=@firmware.bin \
+  https://updates.example.com/api/v1/products/thermostat/releases
+```
+
+The answer is JSON: `201` with the release, `200` with `"unchanged": true` when that exact Manifest is already current, or an error with a code and a message saying what to do:
+
+| Code | Status | |
+|---|---|---|
+| `unauthorized` | 401 | No API key, or not a valid one. |
+| `forbidden` | 403 | The key is for another product, or not for this channel. |
+| `form-invalid`, `channel-invalid` | 400 | The form is missing a field, or the channel name isn't 1–32 of `A-Z a-z 0-9 _ -`. |
+| `manifest-invalid` | 400 | The Manifest isn't one a device would read. |
+| `unsigned`, `signature-invalid` | 400 | No `manifestSignature`, or it doesn't verify for this channel with the product's key. |
+| `image-missing`, `image-mismatch` | 400 | No image, and the server doesn't have one with that SHA-256; or the image isn't the Manifest's. |
+| `too-large` | 413 | The image is larger than `MAX_IMAGE_SIZE`. |
+| `version-exists`, `older-than-current` | 409 | The channel has this version, or a newer one current. |
+
+[`examples/gitlab-ci.yml`](examples/gitlab-ci.yml) and [`examples/github-workflow.yml`](examples/github-workflow.yml) sign and upload every tagged build to `beta`.
+
+## Devices
+
+A device needs only the product's address and the Public Key:
+
+```cpp
+esp.updates().setServer("https://updates.example.com/thermostat/");
+esp.updates().setPublicKey(PUBLIC_KEY_PEM);
+esp.updates().setChannel("beta");  // optional, stable by default
+```
+
+The certificate from Let's Encrypt is in the bundle Arduino-ESP32 ships, so `setRootCa()` isn't needed. Devices fetch `/<product>/<channel>.json` and `/<product>/images/<sha256>.bin`; both answer without redirects or cookies, and images are cached forever, since their name is their content.
+
+To keep a product's firmware from anyone who finds its address, set a **device token** on its page and send it from the device:
+
+```cpp
+esp.updates().addHeader("Authorization", "Bearer " DEVICE_TOKEN);
+```
+
+Devices need EspManager 0.7.0 or later, which signs the version and channel along with the image. Devices on 0.6.0 check only the image's signature, which `sign-firmware.py` also writes unless told not to; they work as long as you keep it.
+
+## Backup and restore
+
+```bash
+docker exec esp-manager-server esp-manager-server backup - > backup-$(date +%F).tar.gz
+```
+
+writes the database and every image it uses to one `.tar.gz`, while the server runs; with Kubernetes, `kubectl exec deploy/esp-manager-server -- esp-manager-server backup - > …`. The database in it is a consistent snapshot. The certificate isn't included: a new server gets its own. Keep the backups somewhere the server can't reach; the Signing Key is never on the server, so a backup holds nothing that can sign firmware, but it does hold the hashes of API keys, device tokens and sessions.
+
+To restore, start from an empty volume and run `restore` before the server starts on it:
+
+```bash
+docker run --rm -i -v esp-manager-data-new:/data ghcr.io/richarddeweerd/esp-manager-server:0.1 \
+  restore - < backup-2026-01-31.tar.gz
+```
+
+It refuses a volume that already has a database, takes only the database and images from the archive, checks every image against its SHA-256 and the database against the images, and on any problem removes what it wrote. Then start the server with that volume.
+
+## Upgrading
+
+Pull the new image and recreate the container. The server updates the database by itself at start-up; it refuses a database from a newer version, so going back to an older image needs a backup made before the upgrade. Versions follow [semantic versioning](https://semver.org/): `0.1` follows the `0.1.x` fixes, `latest` follows every release, and every change is in the [CHANGELOG](CHANGELOG.md). Take a backup before a new minor version.
 
 ## Contributing
 
