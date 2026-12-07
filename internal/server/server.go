@@ -33,6 +33,7 @@ type Server struct {
 	// The admin interface's pages, the break-glass account's rate limit and OIDC logins.
 	pages      pages
 	loginLimit *rateLimit
+	passwords  passwordChecks
 	oidc       oidcState
 
 	// Manifest fetches and image downloads, written to the database every flushEvery.
@@ -48,6 +49,8 @@ func New(cfg *config.Config, db *sql.DB, log *slog.Logger) *Server {
 	s := &Server{cfg: cfg, db: db, log: log, httpsAddr: ":443", challengeAddr: ":80",
 		loginLimit: newRateLimit(loginAttempts, loginWindow), counts: store.NewCounter()}
 	s.oidc.pending = map[string]oidcLogin{}
+	s.passwords = passwordChecks{slots: make(chan struct{}, passwordChecksAtOnce), wait: passwordWait,
+		match: func(password string) bool { return s.cfg.AdminPassword.Matches(password) }}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.healthz)
 	s.deviceRoutes(mux)

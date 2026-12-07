@@ -23,6 +23,36 @@ const (
 	loginWindow   = time.Minute
 )
 
+// Checking the break-glass password takes 64 MiB (argon2id), so only this many checks run at once,
+// over all addresses; an attempt waits at most passwordWait for its turn.
+const (
+	passwordChecksAtOnce = 2
+	passwordWait         = 5 * time.Second
+)
+
+// passwordChecks limits how many break-glass password checks run at once.
+type passwordChecks struct {
+	slots chan struct{}
+	wait  time.Duration
+	// match checks a password; tests replace it.
+	match func(string) bool
+}
+
+// check reports whether password is right, or busy when no check could start within the wait.
+func (p *passwordChecks) check(r *http.Request, password string) (ok, busy bool) {
+	timer := time.NewTimer(p.wait)
+	defer timer.Stop()
+	select {
+	case p.slots <- struct{}{}:
+	case <-timer.C:
+		return false, true
+	case <-r.Context().Done():
+		return false, true
+	}
+	defer func() { <-p.slots }()
+	return p.match(password), false
+}
+
 func randomToken() string {
 	b := make([]byte, 32)
 	rand.Read(b)
@@ -93,7 +123,12 @@ func (s *Server) localLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	user := r.PostForm.Get("user")
 	// The password is always checked, so a wrong user name takes as long as a wrong password.
-	passwordOK := s.cfg.AdminPassword.Matches(r.PostForm.Get("password"))
+	passwordOK, busy := s.passwords.check(r, r.PostForm.Get("password"))
+	if busy {
+		s.log.Warn("login refused: too many password checks at once", "client", client.String())
+		s.showLogin(w, r, http.StatusTooManyRequests, "Too many attempts. Wait a minute and try again.")
+		return
+	}
 	userOK := subtle.ConstantTimeCompare([]byte(user), []byte(s.cfg.AdminUser)) == 1
 	if !passwordOK || !userOK {
 		s.log.Warn("login failed", "method", "local", "client", client.String())
