@@ -146,7 +146,13 @@ func (s *Server) image(w http.ResponseWriter, r *http.Request) {
 	}
 	h := w.Header()
 	h.Set("Content-Type", "application/octet-stream")
-	h.Set("Cache-Control", "public, max-age=31536000, immutable")
+	// A shared cache may keep an answer to a request with a token only when it says public, and
+	// would then hand it to anyone: behind a token, only the device itself may keep it.
+	if p.RequiresToken() {
+		h.Set("Cache-Control", "private, max-age=31536000, immutable")
+	} else {
+		h.Set("Cache-Control", "public, max-age=31536000, immutable")
+	}
 	h.Set("ETag", `"`+sha+`"`)
 	// ServeContent sets Content-Length and answers HEAD, Range and If-None-Match; a zero time
 	// leaves out Last-Modified, which an immutable name doesn't need.
