@@ -47,6 +47,9 @@ type Server struct {
 	// Tests set it.
 	beforeImageRemoval func()
 
+	// uploadTimeout is how long an upload's body may take; tests shorten it.
+	uploadTimeout time.Duration
+
 	// Where TLS_MODE=acme listens: HTTPS, and plain HTTP for HTTP-01 challenges and redirects.
 	// Tests change them.
 	httpsAddr, challengeAddr string
@@ -55,7 +58,8 @@ type Server struct {
 // New returns a server for cfg, storing its data in db.
 func New(cfg *config.Config, db *sql.DB, log *slog.Logger) *Server {
 	s := &Server{cfg: cfg, db: db, log: log, httpsAddr: ":443", challengeAddr: ":80",
-		loginLimit: newRateLimit(loginAttempts, loginWindow), counts: store.NewCounter()}
+		loginLimit: newRateLimit(loginAttempts, loginWindow), counts: store.NewCounter(),
+		uploadTimeout: uploadTimeout}
 	s.oidc.pending = map[string]oidcLogin{}
 	s.passwords = passwordChecks{slots: make(chan struct{}, passwordChecksAtOnce), wait: passwordWait,
 		match: func(password string) bool { return s.cfg.AdminPassword.Matches(password) }}

@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/richarddeweerd/esp-manager-server/internal/manifest"
 	"github.com/richarddeweerd/esp-manager-server/internal/store"
@@ -70,8 +71,18 @@ type uploaded struct {
 	Unchanged bool   `json:"unchanged,omitempty"`
 }
 
+// uploadTimeout is how long an upload's body may take, from the moment its sender is known.
+const uploadTimeout = 10 * time.Minute
+
+// limitUploadTime gives the request's body until s.uploadTimeout to arrive. Only senders that
+// logged in or have an API key get this far, and only they can hold a connection open that long.
+func (s *Server) limitUploadTime(w http.ResponseWriter) {
+	// Not every ResponseWriter supports deadlines (tests' recorders don't); the server's does.
+	http.NewResponseController(w).SetReadDeadline(time.Now().Add(s.uploadTimeout))
+}
+
 func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
-	res, err := s.doUpload(r)
+	res, err := s.doUpload(w, r)
 	var ae *apiError
 	switch {
 	case errors.As(err, &ae):
@@ -109,7 +120,7 @@ func (f *form) close() {
 	}
 }
 
-func (s *Server) doUpload(r *http.Request) (*uploaded, error) {
+func (s *Server) doUpload(w http.ResponseWriter, r *http.Request) (*uploaded, error) {
 	ctx := r.Context()
 	token, ok := bearerToken(r)
 	if !ok {
@@ -129,6 +140,7 @@ func (s *Server) doUpload(r *http.Request) (*uploaded, error) {
 	if err != nil {
 		return nil, err
 	}
+	s.limitUploadTime(w)
 
 	f, err := s.readForm(r, "")
 	if f != nil {

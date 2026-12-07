@@ -183,6 +183,7 @@ func (s *Server) adminUpload(w http.ResponseWriter, r *http.Request) {
 	if p == nil {
 		return
 	}
+	s.limitUploadTime(w)
 	f, err := s.readForm(r, sess.CSRF)
 	if f != nil {
 		defer f.close()
