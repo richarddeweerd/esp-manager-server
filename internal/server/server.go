@@ -150,8 +150,8 @@ func (s *Server) serve(ctx context.Context, servers ...listening) error {
 	return err
 }
 
-// housekeeping writes the fetch counts every flushEvery and removes counts and audit entries
-// past their retention at start-up and every purgeEvery. When ctx is done it writes the counts
+// housekeeping writes the fetch counts every flushEvery, and at start-up and every purgeEvery
+// removes counts and audit entries past their retention and files nothing refers to. When ctx is done it writes the counts
 // one last time.
 func (s *Server) housekeeping(ctx context.Context) {
 	flush := time.NewTicker(flushEvery)
@@ -186,6 +186,7 @@ func (s *Server) purge() {
 	if err := store.Purge(ctx, s.db, time.Now()); err != nil {
 		s.log.Error("removing old counts and audit entries", "error", err.Error())
 	}
+	s.sweep(ctx, time.Now())
 }
 
 func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {

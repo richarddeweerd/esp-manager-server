@@ -165,3 +165,11 @@ func ImageSize(ctx context.Context, db *sql.DB, productID int64, sha string) (in
 	}
 	return size, err
 }
+
+// ImageKnown reports whether the product with that name has an image with that SHA-256.
+func ImageKnown(ctx context.Context, db *sql.DB, product, sha string) (bool, error) {
+	var n int
+	err := db.QueryRowContext(ctx, `SELECT count(*) FROM images i JOIN products p ON p.id = i.product_id
+		WHERE p.name = ? AND i.sha256 = ?`, product, sha).Scan(&n)
+	return n > 0, err
+}
