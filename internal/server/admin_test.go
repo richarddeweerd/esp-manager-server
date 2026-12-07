@@ -3,13 +3,16 @@ package server
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/richarddeweerd/esp-manager-server/internal/password"
 	"github.com/richarddeweerd/esp-manager-server/internal/store"
@@ -240,6 +243,54 @@ func TestTheBreakGlassAccountIsRateLimited(t *testing.T) {
 	r.RemoteAddr = "192.0.2.99:1234"
 	if rec := other.do(r); rec.Code != http.StatusSeeOther {
 		t.Errorf("another address: %d", rec.Code)
+	}
+}
+
+func TestOnlyAFewPasswordChecksRunAtOnce(t *testing.T) {
+	f, _ := newAdminFixture(t)
+	var mu sync.Mutex
+	running, most := 0, 0
+	release := make(chan struct{})
+	f.s.passwords.wait = 200 * time.Millisecond
+	f.s.passwords.match = func(string) bool {
+		mu.Lock()
+		running++
+		most = max(most, running)
+		mu.Unlock()
+		<-release
+		mu.Lock()
+		running--
+		mu.Unlock()
+		return false
+	}
+	// Logins from as many addresses, so the rate limit per address doesn't stop any.
+	const logins = passwordChecksAtOnce + 3
+	codes := make(chan int, logins)
+	for i := range logins {
+		b := newBrowser(t, f.s)
+		b.get("/login")
+		r := httptest.NewRequest("POST", "/login", strings.NewReader(url.Values{"user": {"admin"},
+			"password": {"wrong"}, "csrf": {b.csrf}}.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.RemoteAddr = fmt.Sprintf("192.0.2.%d:1234", 10+i)
+		go func() { codes <- b.do(r).Code }()
+	}
+	// The ones that found no free slot give up after the wait; then the others finish.
+	busy := 0
+	for range logins - passwordChecksAtOnce {
+		if code := <-codes; code == http.StatusTooManyRequests {
+			busy++
+		}
+	}
+	close(release)
+	for range passwordChecksAtOnce {
+		if code := <-codes; code != http.StatusUnauthorized {
+			t.Errorf("a checked login: %d", code)
+		}
+	}
+	if most > passwordChecksAtOnce || busy != logins-passwordChecksAtOnce {
+		t.Errorf("%d checks ran at once (at most %d allowed), %d logins were turned away", most,
+			passwordChecksAtOnce, busy)
 	}
 }
 

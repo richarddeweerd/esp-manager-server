@@ -136,9 +136,9 @@ identity_providers:
 
 Authelia leaves the groups out of the ID token by default; the server then reads them from the userinfo endpoint, so no claims policy is needed. The provider is looked up at the first login, so the server starts while it's down.
 
-**The local account** (`ADMIN_USER`) is for when the provider is down, or for a server without one. It has its own form on the login page, and allows 5 attempts a minute per address.
+**The local account** (`ADMIN_USER`) is for when the provider is down, or for a server without one. It has its own form on the login page, and allows 5 attempts a minute per address. Each check takes 64 MiB, so at most 2 run at once; further attempts wait up to 5 seconds and are then turned away.
 
-A session lasts 12 hours without a request. Every page is sent with a strict Content-Security-Policy and no scripts, and every form must come from the server's own page.
+A session lasts 12 hours without a request, and 24 hours at most: group membership is checked at each login, so someone taken out of `OIDC_ADMIN_GROUP` loses access within a day. Every page is sent with a strict Content-Security-Policy and no scripts, and every form must come from the server's own page.
 
 ## Publishing firmware
 

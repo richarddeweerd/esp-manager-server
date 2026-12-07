@@ -265,6 +265,8 @@ func TestTheDeviceToken(t *testing.T) {
 		for _, auth := range []string{"Bearer s3cret-device-token", "bearer s3cret-device-token"} {
 			if rec := f.do("GET", path, "Authorization", auth); rec.Code != 200 {
 				t.Errorf("GET %s with %q: %d", path, auth, rec.Code)
+			} else if cc := rec.Header().Get("Cache-Control"); strings.Contains(cc, "public") {
+				t.Errorf("GET %s behind a token may be kept by shared caches: %q", path, cc)
 			}
 		}
 	}
@@ -278,6 +280,9 @@ func TestTheDeviceToken(t *testing.T) {
 	}
 	if rec := f.do("GET", "/thermostat/stable.json"); rec.Code != 200 {
 		t.Errorf("after removing the token: %d", rec.Code)
+	}
+	if rec := f.do("GET", "/thermostat/images/"+f.sha+".bin"); rec.Header().Get("Cache-Control") != "public, max-age=31536000, immutable" {
+		t.Errorf("an image without a token: Cache-Control %q", rec.Header().Get("Cache-Control"))
 	}
 }
 

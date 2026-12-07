@@ -95,6 +95,15 @@ func TestSessions(t *testing.T) {
 		t.Errorf("an idle session still works: %v", err)
 	}
 
+	// Used a minute ago but started more than SessionMaxAge ago: gone, so the next login checks the
+	// group again.
+	id, _, _ = CreateSession(ctx, db, u)
+	db.Exec(`UPDATE sessions SET created_at = ?, last_seen_at = ?`,
+		time.Now().Add(-SessionMaxAge-time.Minute).Unix(), time.Now().Add(-time.Minute).Unix())
+	if _, err := SessionByID(ctx, db, id); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a session past its maximum age still works: %v", err)
+	}
+
 	// Used a minute ago: still there, and last_seen_at moves on.
 	id, _, _ = CreateSession(ctx, db, u)
 	old := time.Now().Add(-SessionIdle + time.Hour).Unix()

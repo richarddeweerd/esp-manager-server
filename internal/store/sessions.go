@@ -13,6 +13,10 @@ import (
 // SessionIdle is how long a session lasts without a request.
 const SessionIdle = 12 * time.Hour
 
+// SessionMaxAge is how long a session lasts at most, used or not. Group membership is only checked
+// at login, so this is how long someone removed from the admin group can keep working.
+const SessionMaxAge = 24 * time.Hour
+
 // How often a session's last_seen_at is written: not on every request.
 const touchEvery = time.Minute
 
@@ -103,8 +107,8 @@ func hashHex(s string) string {
 // of which only the SHA-256 is stored. Expired sessions are removed on the way.
 func CreateSession(ctx context.Context, db *sql.DB, user *User) (string, *Session, error) {
 	now := time.Now()
-	if _, err := db.ExecContext(ctx, `DELETE FROM sessions WHERE last_seen_at < ?`,
-		now.Add(-SessionIdle).Unix()); err != nil {
+	if _, err := db.ExecContext(ctx, `DELETE FROM sessions WHERE last_seen_at < ? OR created_at < ?`,
+		now.Add(-SessionIdle).Unix(), now.Add(-SessionMaxAge).Unix()); err != nil {
 		return "", nil, err
 	}
 	id, csrf := randomHex(32), randomHex(32)
@@ -115,19 +119,19 @@ func CreateSession(ctx context.Context, db *sql.DB, user *User) (string, *Sessio
 	return id, &Session{User: user, CSRF: csrf}, nil
 }
 
-// SessionByID returns the session with the cookie's id, or ErrNotFound when there's none or it
-// was idle for SessionIdle.
+// SessionByID returns the session with the cookie's id, or ErrNotFound when there's none, it was
+// idle for SessionIdle or it started more than SessionMaxAge ago.
 func SessionByID(ctx context.Context, db *sql.DB, id string) (*Session, error) {
 	if len(id) != 64 {
 		return nil, ErrNotFound
 	}
 	h := hashHex(id)
 	s := &Session{User: &User{}}
-	var lastSeen int64
+	var created, lastSeen int64
 	err := db.QueryRowContext(ctx, `
-		SELECT s.csrf_token, s.last_seen_at, u.id, u.kind, u.issuer, u.subject, u.name, u.email
+		SELECT s.csrf_token, s.created_at, s.last_seen_at, u.id, u.kind, u.issuer, u.subject, u.name, u.email
 		FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id_sha256 = ?`, h).Scan(
-		&s.CSRF, &lastSeen, &s.User.ID, &s.User.Kind, &s.User.Issuer, &s.User.Subject, &s.User.Name, &s.User.Email)
+		&s.CSRF, &created, &lastSeen, &s.User.ID, &s.User.Kind, &s.User.Issuer, &s.User.Subject, &s.User.Name, &s.User.Email)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -136,7 +140,7 @@ func SessionByID(ctx context.Context, db *sql.DB, id string) (*Session, error) {
 	}
 	now := time.Now()
 	seen := time.Unix(lastSeen, 0)
-	if now.Sub(seen) > SessionIdle {
+	if now.Sub(seen) > SessionIdle || now.Sub(time.Unix(created, 0)) > SessionMaxAge {
 		db.ExecContext(ctx, `DELETE FROM sessions WHERE id_sha256 = ?`, h)
 		return nil, ErrNotFound
 	}

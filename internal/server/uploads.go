@@ -225,7 +225,9 @@ func (s *Server) publishUpload(r *http.Request, product *store.Product, f *form,
 		Product: product, Channel: f.channel, Version: m.Version, SHA256: m.SHA256, Size: int64(m.Size),
 		Manifest: string(f.manifest), Downgrade: len(downgrades) > 0, UploadedBy: actor,
 	}
+	s.images.Lock()
 	published, err := store.Publish(ctx, s.db, rel, func() error { return s.placeImage(product.Name, m.SHA256, f) })
+	s.images.Unlock()
 	var conflict *store.Conflict
 	if errors.As(err, &conflict) {
 		if conflict.Code == "older-than-current" {
