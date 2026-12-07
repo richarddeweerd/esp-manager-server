@@ -212,7 +212,10 @@ func headers(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("Referrer-Policy", "no-referrer")
+		// Not no-referrer: with it, browsers send "Origin: null" with every form they post, and
+		// the admin interface's origin check refuses them all. same-origin still tells other sites
+		// nothing.
+		h.Set("Referrer-Policy", "same-origin")
 		// PUBLIC_URL is always https://, so browsers may as well never try plain HTTP.
 		h.Set("Strict-Transport-Security", "max-age=31536000")
 		next.ServeHTTP(w, r)

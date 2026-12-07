@@ -10,6 +10,7 @@ All notable changes to esp-manager-server are recorded here. The format follows 
 
 ### Fixed
 
+- Every form in the admin interface was refused in a real browser ("The form was refused: it didn't come from this site's own page"), including creating a product and the break-glass login: pages were sent with `Referrer-Policy: no-referrer`, which makes browsers send `Origin: null` with a form. Pages now say `same-origin`, and `Origin: null` is accepted when the browser's `Sec-Fetch-Site` says the form is the site's own.
 - An admin session ends 24 hours after the login even while it's being used, so someone removed from `OIDC_ADMIN_GROUP` loses access within a day; before, a session used at least every 12 hours never ended (#6).
 - At most 2 break-glass password checks run at once, over all addresses; each takes 64 MiB, so many attempts at the same moment could run the container out of memory. An attempt that finds no free check within 5 seconds gets 429 (#7).
 - Deleting a release whose image an upload was reusing at that moment could remove the image after the upload had published it, so devices got 500 for it. Publishing and deleting now wait for each other (#8).
