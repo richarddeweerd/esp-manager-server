@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -341,6 +343,19 @@ func TestFormsNeedTheCSRFTokenAndThisSite(t *testing.T) {
 	expectPage(t, b.upload("thermostat", "stable", r.signed(t, f.signer, "stable"), r.image, "nope"), http.StatusForbidden)
 	if f.current("stable") != "" {
 		t.Error("an upload without the token was published")
+	}
+	// The token must come first: an image before it is never written to disk.
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	w, _ := mw.CreateFormFile("image", "firmware.bin")
+	w.Write(r.image)
+	mw.WriteField("csrf", b.csrf)
+	mw.Close()
+	req := httptest.NewRequest("POST", "/admin/products/thermostat/releases", &body)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	expectPage(t, b.do(req), http.StatusForbidden)
+	if _, err := os.Stat(filepath.Join(f.s.cfg.DataDir, "images", ".incoming")); !os.IsNotExist(err) {
+		t.Errorf("a refused upload's image reached the disk: %v", err)
 	}
 	f.noIncomingFiles()
 }

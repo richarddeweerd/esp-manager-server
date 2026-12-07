@@ -183,11 +183,12 @@ func (s *Server) adminUpload(w http.ResponseWriter, r *http.Request) {
 	if p == nil {
 		return
 	}
-	f, err := s.readForm(r, true)
+	s.limitUploadTime(w)
+	f, err := s.readForm(r, sess.CSRF)
 	if f != nil {
 		defer f.close()
 	}
-	if err == nil && !tokensMatch(f.csrf, sess.CSRF) {
+	if errors.Is(err, errForgedForm) || (err == nil && !tokensMatch(f.csrf, sess.CSRF)) {
 		s.renderError(w, sess, http.StatusForbidden,
 			"The form was refused: it didn't come from this site's own page. Reload the page and try again.")
 		return

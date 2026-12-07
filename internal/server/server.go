@@ -47,6 +47,9 @@ type Server struct {
 	// Tests set it.
 	beforeImageRemoval func()
 
+	// uploadTimeout is how long an upload's body may take; tests shorten it.
+	uploadTimeout time.Duration
+
 	// Where TLS_MODE=acme listens: HTTPS, and plain HTTP for HTTP-01 challenges and redirects.
 	// Tests change them.
 	httpsAddr, challengeAddr string
@@ -55,7 +58,8 @@ type Server struct {
 // New returns a server for cfg, storing its data in db.
 func New(cfg *config.Config, db *sql.DB, log *slog.Logger) *Server {
 	s := &Server{cfg: cfg, db: db, log: log, httpsAddr: ":443", challengeAddr: ":80",
-		loginLimit: newRateLimit(loginAttempts, loginWindow), counts: store.NewCounter()}
+		loginLimit: newRateLimit(loginAttempts, loginWindow), counts: store.NewCounter(),
+		uploadTimeout: uploadTimeout}
 	s.oidc.pending = map[string]oidcLogin{}
 	s.passwords = passwordChecks{slots: make(chan struct{}, passwordChecksAtOnce), wait: passwordWait,
 		match: func(password string) bool { return s.cfg.AdminPassword.Matches(password) }}
@@ -150,8 +154,8 @@ func (s *Server) serve(ctx context.Context, servers ...listening) error {
 	return err
 }
 
-// housekeeping writes the fetch counts every flushEvery and removes counts and audit entries
-// past their retention at start-up and every purgeEvery. When ctx is done it writes the counts
+// housekeeping writes the fetch counts every flushEvery, and at start-up and every purgeEvery
+// removes counts and audit entries past their retention and files nothing refers to. When ctx is done it writes the counts
 // one last time.
 func (s *Server) housekeeping(ctx context.Context) {
 	flush := time.NewTicker(flushEvery)
@@ -186,6 +190,7 @@ func (s *Server) purge() {
 	if err := store.Purge(ctx, s.db, time.Now()); err != nil {
 		s.log.Error("removing old counts and audit entries", "error", err.Error())
 	}
+	s.sweep(ctx, time.Now())
 }
 
 func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {

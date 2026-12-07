@@ -14,6 +14,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
+	"time"
 
 	"github.com/richarddeweerd/esp-manager-server/internal/manifest"
 	"github.com/richarddeweerd/esp-manager-server/internal/store"
@@ -69,8 +71,18 @@ type uploaded struct {
 	Unchanged bool   `json:"unchanged,omitempty"`
 }
 
+// uploadTimeout is how long an upload's body may take, from the moment its sender is known.
+const uploadTimeout = 10 * time.Minute
+
+// limitUploadTime gives the request's body until s.uploadTimeout to arrive. Only senders that
+// logged in or have an API key get this far, and only they can hold a connection open that long.
+func (s *Server) limitUploadTime(w http.ResponseWriter) {
+	// Not every ResponseWriter supports deadlines (tests' recorders don't); the server's does.
+	http.NewResponseController(w).SetReadDeadline(time.Now().Add(s.uploadTimeout))
+}
+
 func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
-	res, err := s.doUpload(r)
+	res, err := s.doUpload(w, r)
 	var ae *apiError
 	switch {
 	case errors.As(err, &ae):
@@ -108,7 +120,7 @@ func (f *form) close() {
 	}
 }
 
-func (s *Server) doUpload(r *http.Request) (*uploaded, error) {
+func (s *Server) doUpload(w http.ResponseWriter, r *http.Request) (*uploaded, error) {
 	ctx := r.Context()
 	token, ok := bearerToken(r)
 	if !ok {
@@ -128,8 +140,9 @@ func (s *Server) doUpload(r *http.Request) (*uploaded, error) {
 	if err != nil {
 		return nil, err
 	}
+	s.limitUploadTime(w)
 
-	f, err := s.readForm(r, false)
+	f, err := s.readForm(r, "")
 	if f != nil {
 		defer f.close()
 	}
@@ -225,11 +238,19 @@ func (s *Server) publishUpload(r *http.Request, product *store.Product, f *form,
 		Product: product, Channel: f.channel, Version: m.Version, SHA256: m.SHA256, Size: int64(m.Size),
 		Manifest: string(f.manifest), Downgrade: len(downgrades) > 0, UploadedBy: actor,
 	}
+	if rel.Downgrade {
+		rel.DowngradeFrom = strings.Split(m.DowngradeFrom, ",")
+	}
 	s.images.Lock()
 	published, err := store.Publish(ctx, s.db, rel, func() error { return s.placeImage(product.Name, m.SHA256, f) })
 	s.images.Unlock()
 	var conflict *store.Conflict
 	if errors.As(err, &conflict) {
+		if conflict.Code == "downgrade-not-from-current" {
+			return nil, fail(http.StatusConflict, conflict.Code,
+				"%s serves %s, which this downgrade's downgradeFrom doesn't name, so devices running %s would ignore it. Sign it again with --downgrade-from %s",
+				f.channel, conflict.Current, conflict.Current, conflict.Current)
+		}
 		if conflict.Code == "older-than-current" {
 			return nil, fail(http.StatusConflict, conflict.Code,
 				"%s is older than %s, which %s serves. Devices that have %s ignore an older Manifest: make an earlier release current to hold back devices that haven't updated yet, or sign a downgrade (sign-firmware.py --downgrade-from %s) to bring them back",
@@ -245,9 +266,11 @@ func (s *Server) publishUpload(r *http.Request, product *store.Product, f *form,
 }
 
 // readForm reads the multipart body, writing the image to a temporary file under the images
-// folder while hashing it. The body may be at most MAX_IMAGE_SIZE plus 64 KiB. withCSRF allows
-// the admin interface's csrf field.
-func (s *Server) readForm(r *http.Request, withCSRF bool) (*form, error) {
+// folder while hashing it. The body may be at most MAX_IMAGE_SIZE plus 64 KiB. A non-empty csrf is
+// the admin interface's: the form's csrf field must match it and come first, so nothing of a forged
+// form is stored.
+func (s *Server) readForm(r *http.Request, csrf string) (*form, error) {
+	withCSRF := csrf != ""
 	ct, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if ct != "multipart/form-data" {
 		return nil, fail(http.StatusBadRequest, "form-invalid", "send multipart/form-data with channel, manifest and image")
@@ -273,6 +296,9 @@ func (s *Server) readForm(r *http.Request, withCSRF bool) (*form, error) {
 			return f, fail(http.StatusBadRequest, "form-invalid", "%s is in the form more than once", name)
 		}
 		seen[name] = true
+		if withCSRF && name != "csrf" && !tokensMatch(f.csrf, csrf) {
+			return f, errForgedForm
+		}
 		switch {
 		case name == "csrf" && withCSRF:
 			b, err := io.ReadAll(io.LimitReader(part, 129))
@@ -280,6 +306,9 @@ func (s *Server) readForm(r *http.Request, withCSRF bool) (*form, error) {
 				return f, s.bodyError(err)
 			}
 			f.csrf = string(b)
+			if !tokensMatch(f.csrf, csrf) {
+				return f, errForgedForm
+			}
 		case name == "channel":
 			b, err := io.ReadAll(io.LimitReader(part, 65))
 			if err != nil {
@@ -310,6 +339,9 @@ func (s *Server) readForm(r *http.Request, withCSRF bool) (*form, error) {
 	}
 	return f, nil
 }
+
+// errForgedForm is an admin upload without the session's CSRF token as its first field.
+var errForgedForm = fail(http.StatusForbidden, "forbidden", "the form didn't come from this site's own page")
 
 func (s *Server) receiveImage(f *form, part *multipart.Part) error {
 	dir := filepath.Join(s.cfg.DataDir, "images", ".incoming")

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/richarddeweerd/esp-manager-server/internal/manifest"
@@ -13,27 +14,32 @@ import (
 
 // NewRelease is an accepted upload, about to become its channel's current release.
 type NewRelease struct {
-	Product    *Product
-	Channel    string
-	Version    string
-	SHA256     string
-	Size       int64
-	Manifest   string
-	Downgrade  bool
-	UploadedBy string
+	Product   *Product
+	Channel   string
+	Version   string
+	SHA256    string
+	Size      int64
+	Manifest  string
+	Downgrade bool
+	// DowngradeFrom is the versions the Manifest's downgradeFrom names, as written.
+	DowngradeFrom []string
+	UploadedBy    string
 }
 
 // Conflict is why a release can't be published on its channel.
 type Conflict struct {
-	// Code is version-exists or older-than-current.
+	// Code is version-exists, older-than-current or downgrade-not-from-current.
 	Code string
 	// Current is the version the channel serves.
 	Current string
 }
 
 func (c *Conflict) Error() string {
-	if c.Code == "version-exists" {
+	switch c.Code {
+	case "version-exists":
 		return fmt.Sprintf("version %s is already on this channel", c.Current)
+	case "downgrade-not-from-current":
+		return fmt.Sprintf("the downgrade doesn't name the channel's current release, %s", c.Current)
 	}
 	return fmt.Sprintf("older than the channel's current release, %s", c.Current)
 }
@@ -51,7 +57,8 @@ type Published struct {
 //   - a version already in the channel's history, or one as new as the current release by SemVer
 //     precedence, is a version-exists Conflict;
 //   - an older version than the current release is an older-than-current Conflict unless the
-//     release is a downgrade.
+//     release is a downgrade, and a downgrade-not-from-current Conflict when its downgradeFrom
+//     doesn't name the current version, since devices running that version would ignore it.
 //
 // placeImage runs once those checks pass, before the transaction commits, to put the image where
 // devices fetch it, so no device ever reads a Manifest whose image isn't there.
@@ -88,6 +95,8 @@ func Publish(ctx context.Context, db *sql.DB, r NewRelease, placeImage func() er
 			return nil, &Conflict{Code: "version-exists", Current: out.Previous}
 		case c < 0 && !r.Downgrade:
 			return nil, &Conflict{Code: "older-than-current", Current: out.Previous}
+		case c < 0 && !slices.Contains(r.DowngradeFrom, out.Previous):
+			return nil, &Conflict{Code: "downgrade-not-from-current", Current: out.Previous}
 		}
 	}
 	var n int

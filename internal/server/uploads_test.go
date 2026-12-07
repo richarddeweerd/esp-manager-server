@@ -375,6 +375,14 @@ func TestOlderVersionsNeedASignedDowngrade(t *testing.T) {
 	if body["downgrade"] != true || body["previous"] != "1.1.0" || f.current("stable") != "1.0.1" {
 		t.Errorf("downgrade: %v, current %s", body, f.current("stable"))
 	}
+	// A downgrade that doesn't name what the channel serves (1.0.1 now) would be ignored by the
+	// devices running it.
+	elsewhere := newRelease("1.0.0", "older")
+	elsewhere.fields["downgradeFrom"] = "1.1.0"
+	f.expect(f.upload(elsewhere, "stable"), 409, "downgrade-not-from-current")
+	if f.current("stable") != "1.0.1" {
+		t.Errorf("a refused downgrade changed stable to %s", f.current("stable"))
+	}
 	// A version already in the history stays refused, even as a downgrade.
 	again := newRelease("1.1.0", "broken again")
 	f.expect(f.upload(again, "stable"), 409, "version-exists")
