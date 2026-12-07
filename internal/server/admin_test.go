@@ -331,12 +331,20 @@ func TestFormsNeedTheCSRFTokenAndThisSite(t *testing.T) {
 	expectPage(t, b.post("/admin/products", url.Values{"name": {"heater"}, "public_key": {key}}), http.StatusForbidden)
 	b.header = http.Header{"Sec-Fetch-Site": {"cross-site"}}
 	expectPage(t, b.post("/admin/products", url.Values{"name": {"heater"}, "public_key": {key}}), http.StatusForbidden)
+	// A hidden origin is only believed with the browser's own word that the form is this site's.
+	for _, h := range []http.Header{{"Origin": {"null"}}, {"Origin": {"null"}, "Sec-Fetch-Site": {"cross-site"}}} {
+		b.header = h
+		expectPage(t, b.post("/admin/products", url.Values{"name": {"heater"}, "public_key": {key}}), http.StatusForbidden)
+	}
 	if _, err := store.ProductByName(context.Background(), f.s.db, "heater"); err == nil {
 		t.Fatal("a refused form created a product")
 	}
 	// The browser's own page: Origin is PUBLIC_URL.
 	b.header = http.Header{"Origin": {"https://updates.example.com"}, "Sec-Fetch-Site": {"same-origin"}}
 	expectRedirect(t, b.post("/admin/products", url.Values{"name": {"heater"}, "public_key": {key}}), "/admin/products/heater")
+	// A browser that hides the origin sends "null", with Sec-Fetch-Site saying it's this site.
+	b.header = http.Header{"Origin": {"null"}, "Sec-Fetch-Site": {"same-origin"}}
+	expectRedirect(t, b.post("/admin/products", url.Values{"name": {"boiler"}, "public_key": {key}}), "/admin/products/boiler")
 
 	// The upload form is multipart: its token is checked as well, before anything is published.
 	r := newRelease("1.0.0", "image one")
@@ -358,6 +366,17 @@ func TestFormsNeedTheCSRFTokenAndThisSite(t *testing.T) {
 		t.Errorf("a refused upload's image reached the disk: %v", err)
 	}
 	f.noIncomingFiles()
+}
+
+// With Referrer-Policy: no-referrer, browsers send "Origin: null" with every form they post, which
+// the origin check refuses: every admin form failed in a real browser.
+func TestPagesLetBrowsersSendTheirOrigin(t *testing.T) {
+	_, b := newAdminFixture(t)
+	for _, path := range []string{"/login", "/healthz"} {
+		if got := b.get(path).Header().Get("Referrer-Policy"); got != "same-origin" {
+			t.Errorf("%s: Referrer-Policy %q, want same-origin", path, got)
+		}
+	}
 }
 
 func TestPagesAreNotCachedOrFramed(t *testing.T) {

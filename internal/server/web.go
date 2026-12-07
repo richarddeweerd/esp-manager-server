@@ -178,10 +178,13 @@ func (s *Server) sameOrigin(r *http.Request) bool {
 	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
 		return false
 	}
-	if origin := r.Header.Get("Origin"); origin != "" && origin != s.cfg.PublicURL.String() {
-		return false
+	origin := r.Header.Get("Origin")
+	// A browser that hides the origin (a strict referrer policy or privacy setting) sends "null";
+	// its Sec-Fetch-Site, which pages can't set, still says where the form came from.
+	if origin == "null" && r.Header.Get("Sec-Fetch-Site") == "same-origin" {
+		return true
 	}
-	return true
+	return origin == "" || origin == s.cfg.PublicURL.String()
 }
 
 func tokensMatch(a, b string) bool {
