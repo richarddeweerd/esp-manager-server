@@ -4,6 +4,10 @@ All notable changes to esp-manager-server are recorded here. The format follows 
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-07
+
+Fixes from a review of 0.1.0, and admin forms that browsers couldn't submit. No settings change and the database is the same, so upgrading is replacing the image.
+
 ### Changed
 
 - A downgrade is refused with 409 `downgrade-not-from-current` when its `downgradeFrom` doesn't name the version the channel serves: devices running that version would ignore it, so the upload looked published but changed nothing (#10).
@@ -36,5 +40,6 @@ The first release: an Update Server for EspManager 0.7.0 and later.
 - `SQLITE_JOURNAL_MODE=delete` for volumes on NFS.
 - A Docker image, `ghcr.io/richarddeweerd/esp-manager-server`, for linux/amd64, running as a non-root user with its data in `/data`.
 
-[Unreleased]: https://github.com/richarddeweerd/esp-manager-server/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/richarddeweerd/esp-manager-server/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/richarddeweerd/esp-manager-server/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/richarddeweerd/esp-manager-server/releases/tag/v0.1.0
