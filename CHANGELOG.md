@@ -8,6 +8,7 @@ All notable changes to esp-manager-server are recorded here. The format follows 
 
 - An admin session ends 24 hours after the login even while it's being used, so someone removed from `OIDC_ADMIN_GROUP` loses access within a day; before, a session used at least every 12 hours never ended (#6).
 - At most 2 break-glass password checks run at once, over all addresses; each takes 64 MiB, so many attempts at the same moment could run the container out of memory. An attempt that finds no free check within 5 seconds gets 429 (#7).
+- Deleting a release whose image an upload was reusing at that moment could remove the image after the upload had published it, so devices got 500 for it. Publishing and deleting now wait for each other (#8).
 
 ## [0.1.0] - 2026-11-30
 

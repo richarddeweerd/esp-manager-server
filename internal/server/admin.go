@@ -309,13 +309,19 @@ func (s *Server) deleteRelease(w http.ResponseWriter, r *http.Request) {
 		s.renderError(w, sess, http.StatusBadRequest, "Tick the box to delete the release.")
 		return
 	}
+	// Held until the image is gone, so an upload of the same image waits and puts it back.
+	s.images.Lock()
 	err := store.DeleteRelease(r.Context(), s.db, p, rel.ID, sess.User.Actor(), func(sha string) error {
+		if s.beforeImageRemoval != nil {
+			s.beforeImageRemoval()
+		}
 		// The database no longer knows the image, so a file left behind only takes space.
 		if err := os.Remove(s.imagePath(p.Name, sha)); err != nil {
 			s.log.Error("removing an unused image", "product", p.Name, "sha256", sha, "error", err.Error())
 		}
 		return nil
 	})
+	s.images.Unlock()
 	if errors.Is(err, store.ErrCurrent) {
 		s.renderError(w, sess, http.StatusConflict,
 			rel.Version+" is what "+rel.Channel+" serves, so it can't be deleted. Make another release current first.")

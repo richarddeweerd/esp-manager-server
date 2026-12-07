@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/richarddeweerd/esp-manager-server/internal/store"
 )
@@ -148,6 +149,36 @@ func TestUploadPromoteMakeCurrentAndDelete(t *testing.T) {
 	expectPage(t, b.post("/admin/products/heater/releases/"+stableOne+"/current", nil), http.StatusNotFound)
 	if f.current("stable") != "1.0.0" {
 		t.Error("another product's page changed thermostat")
+	}
+}
+
+// An upload of an image while a release that used it is being deleted must not lose it: the
+// upload waits until the delete has removed the file, then puts it back.
+func TestAnUploadDuringADeleteKeepsItsImage(t *testing.T) {
+	f, b := newAdminFixture(t)
+	b.login()
+	one, two := newRelease("1.0.0", "image one"), newRelease("1.1.0", "image two")
+	f.expect(f.upload(one, "stable"), http.StatusCreated, "")
+	f.expect(f.upload(two, "stable"), http.StatusCreated, "")
+	var stableOne string
+	f.s.db.QueryRow(`SELECT id FROM releases WHERE version = '1.0.0'`).Scan(&stableOne)
+
+	// Deleting 1.0.0 from stable removes image one; meanwhile 1.0.0 goes to beta with that image.
+	done := make(chan *httptest.ResponseRecorder, 1)
+	f.s.beforeImageRemoval = func() {
+		go func() { done <- f.upload(one, "beta") }()
+		time.Sleep(200 * time.Millisecond)
+	}
+	b.get("/admin/products/thermostat/releases/" + stableOne)
+	expectRedirect(t, b.post("/admin/products/thermostat/releases/"+stableOne+"/delete", url.Values{"confirm": {"1"}}),
+		"/admin/products/thermostat")
+	f.expect(<-done, http.StatusCreated, "")
+
+	sha := one.fields["sha256"].(string)
+	rec := httptest.NewRecorder()
+	f.s.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/thermostat/images/"+sha+".bin", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("beta serves 1.0.0, but its image answers %d", rec.Code)
 	}
 }
 

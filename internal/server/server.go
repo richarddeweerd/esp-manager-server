@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/netip"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/richarddeweerd/esp-manager-server/internal/config"
@@ -38,6 +39,13 @@ type Server struct {
 
 	// Manifest fetches and image downloads, written to the database every flushEvery.
 	counts *store.Counter
+
+	// images is held while a release is published or deleted, from the database change until the
+	// image file is in place or removed, so the two never disagree about an image.
+	images sync.Mutex
+	// beforeImageRemoval, when set, runs while a deleted release's image is about to be removed.
+	// Tests set it.
+	beforeImageRemoval func()
 
 	// Where TLS_MODE=acme listens: HTTPS, and plain HTTP for HTTP-01 challenges and redirects.
 	// Tests change them.
