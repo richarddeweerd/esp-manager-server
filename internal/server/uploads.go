@@ -130,7 +130,7 @@ func (s *Server) doUpload(r *http.Request) (*uploaded, error) {
 		return nil, err
 	}
 
-	f, err := s.readForm(r, false)
+	f, err := s.readForm(r, "")
 	if f != nil {
 		defer f.close()
 	}
@@ -254,9 +254,11 @@ func (s *Server) publishUpload(r *http.Request, product *store.Product, f *form,
 }
 
 // readForm reads the multipart body, writing the image to a temporary file under the images
-// folder while hashing it. The body may be at most MAX_IMAGE_SIZE plus 64 KiB. withCSRF allows
-// the admin interface's csrf field.
-func (s *Server) readForm(r *http.Request, withCSRF bool) (*form, error) {
+// folder while hashing it. The body may be at most MAX_IMAGE_SIZE plus 64 KiB. A non-empty csrf is
+// the admin interface's: the form's csrf field must match it and come first, so nothing of a forged
+// form is stored.
+func (s *Server) readForm(r *http.Request, csrf string) (*form, error) {
+	withCSRF := csrf != ""
 	ct, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if ct != "multipart/form-data" {
 		return nil, fail(http.StatusBadRequest, "form-invalid", "send multipart/form-data with channel, manifest and image")
@@ -282,6 +284,9 @@ func (s *Server) readForm(r *http.Request, withCSRF bool) (*form, error) {
 			return f, fail(http.StatusBadRequest, "form-invalid", "%s is in the form more than once", name)
 		}
 		seen[name] = true
+		if withCSRF && name != "csrf" && !tokensMatch(f.csrf, csrf) {
+			return f, errForgedForm
+		}
 		switch {
 		case name == "csrf" && withCSRF:
 			b, err := io.ReadAll(io.LimitReader(part, 129))
@@ -289,6 +294,9 @@ func (s *Server) readForm(r *http.Request, withCSRF bool) (*form, error) {
 				return f, s.bodyError(err)
 			}
 			f.csrf = string(b)
+			if !tokensMatch(f.csrf, csrf) {
+				return f, errForgedForm
+			}
 		case name == "channel":
 			b, err := io.ReadAll(io.LimitReader(part, 65))
 			if err != nil {
@@ -319,6 +327,9 @@ func (s *Server) readForm(r *http.Request, withCSRF bool) (*form, error) {
 	}
 	return f, nil
 }
+
+// errForgedForm is an admin upload without the session's CSRF token as its first field.
+var errForgedForm = fail(http.StatusForbidden, "forbidden", "the form didn't come from this site's own page")
 
 func (s *Server) receiveImage(f *form, part *multipart.Part) error {
 	dir := filepath.Join(s.cfg.DataDir, "images", ".incoming")

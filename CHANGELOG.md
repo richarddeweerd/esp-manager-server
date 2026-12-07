@@ -14,6 +14,7 @@ All notable changes to esp-manager-server are recorded here. The format follows 
 - At most 2 break-glass password checks run at once, over all addresses; each takes 64 MiB, so many attempts at the same moment could run the container out of memory. An attempt that finds no free check within 5 seconds gets 429 (#7).
 - Deleting a release whose image an upload was reusing at that moment could remove the image after the upload had published it, so devices got 500 for it. Publishing and deleting now wait for each other (#8).
 - Images of a product that requires a device token are sent with `Cache-Control: private`, so a CDN or caching proxy can't hand them to clients without the token; other images stay `public` (#9).
+- The admin upload form's CSRF token is checked as soon as it arrives, and must come before the files, so a forged form's image is never written to disk (#10).
 
 ## [0.1.0] - 2026-11-30
 
