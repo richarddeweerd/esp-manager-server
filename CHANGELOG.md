@@ -4,6 +4,10 @@ All notable changes to esp-manager-server are recorded here. The format follows 
 
 ## [Unreleased]
 
+### Fixed
+
+- An admin session ends 24 hours after the login even while it's being used, so someone removed from `OIDC_ADMIN_GROUP` loses access within a day; before, a session used at least every 12 hours never ended (#6).
+
 ## [0.1.0] - 2026-11-30
 
 The first release: an Update Server for EspManager 0.7.0 and later.

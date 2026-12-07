@@ -138,7 +138,7 @@ Authelia leaves the groups out of the ID token by default; the server then reads
 
 **The local account** (`ADMIN_USER`) is for when the provider is down, or for a server without one. It has its own form on the login page, and allows 5 attempts a minute per address.
 
-A session lasts 12 hours without a request. Every page is sent with a strict Content-Security-Policy and no scripts, and every form must come from the server's own page.
+A session lasts 12 hours without a request, and 24 hours at most: group membership is checked at each login, so someone taken out of `OIDC_ADMIN_GROUP` loses access within a day. Every page is sent with a strict Content-Security-Policy and no scripts, and every form must come from the server's own page.
 
 ## Publishing firmware
 
