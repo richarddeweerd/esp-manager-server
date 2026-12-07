@@ -181,6 +181,7 @@ The answer is JSON: `201` with the release, `200` with `"unchanged": true` when 
 | `image-missing`, `image-mismatch` | 400 | No image, and the server doesn't have one with that SHA-256; or the image isn't the Manifest's. |
 | `too-large` | 413 | The image is larger than `MAX_IMAGE_SIZE`. |
 | `version-exists`, `older-than-current` | 409 | The channel has this version, or a newer one current. |
+| `downgrade-not-from-current` | 409 | A downgrade whose `downgradeFrom` doesn't name the channel's current version: devices running it would ignore it. |
 
 [`examples/gitlab-ci.yml`](examples/gitlab-ci.yml) and [`examples/github-workflow.yml`](examples/github-workflow.yml) sign and upload every tagged build to `beta`.
 

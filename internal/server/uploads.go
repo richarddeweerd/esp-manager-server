@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/richarddeweerd/esp-manager-server/internal/manifest"
 	"github.com/richarddeweerd/esp-manager-server/internal/store"
@@ -225,11 +226,19 @@ func (s *Server) publishUpload(r *http.Request, product *store.Product, f *form,
 		Product: product, Channel: f.channel, Version: m.Version, SHA256: m.SHA256, Size: int64(m.Size),
 		Manifest: string(f.manifest), Downgrade: len(downgrades) > 0, UploadedBy: actor,
 	}
+	if rel.Downgrade {
+		rel.DowngradeFrom = strings.Split(m.DowngradeFrom, ",")
+	}
 	s.images.Lock()
 	published, err := store.Publish(ctx, s.db, rel, func() error { return s.placeImage(product.Name, m.SHA256, f) })
 	s.images.Unlock()
 	var conflict *store.Conflict
 	if errors.As(err, &conflict) {
+		if conflict.Code == "downgrade-not-from-current" {
+			return nil, fail(http.StatusConflict, conflict.Code,
+				"%s serves %s, which this downgrade's downgradeFrom doesn't name, so devices running %s would ignore it. Sign it again with --downgrade-from %s",
+				f.channel, conflict.Current, conflict.Current, conflict.Current)
+		}
 		if conflict.Code == "older-than-current" {
 			return nil, fail(http.StatusConflict, conflict.Code,
 				"%s is older than %s, which %s serves. Devices that have %s ignore an older Manifest: make an earlier release current to hold back devices that haven't updated yet, or sign a downgrade (sign-firmware.py --downgrade-from %s) to bring them back",

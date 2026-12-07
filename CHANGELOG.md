@@ -4,6 +4,10 @@ All notable changes to esp-manager-server are recorded here. The format follows 
 
 ## [Unreleased]
 
+### Changed
+
+- A downgrade is refused with 409 `downgrade-not-from-current` when its `downgradeFrom` doesn't name the version the channel serves: devices running that version would ignore it, so the upload looked published but changed nothing (#10).
+
 ### Fixed
 
 - An admin session ends 24 hours after the login even while it's being used, so someone removed from `OIDC_ADMIN_GROUP` loses access within a day; before, a session used at least every 12 hours never ended (#6).
