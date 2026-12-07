@@ -1,34 +1,80 @@
 {{define "title"}}Products{{end}}
 {{define "content"}}
+{{$csrf := .Session.CSRF}}
 <h1>Products</h1>
-<div class="panel">
-{{if .Data.Products}}
+{{if .Data.Sections}}
+{{range .Data.Sections}}
+<details class="panel group" open>
+<summary><h2>{{if .Group}}{{.Group.Name}}{{else}}No group{{end}}</h2>
+  <span class="muted">{{len .Products}} product{{if ne (len .Products) 1}}s{{end}} · {{.Fetches}} Manifest fetches in 30 days</span></summary>
+{{if .Group}}{{if .Group.Description}}<p class="muted">{{.Group.Description}}</p>{{end}}{{end}}
+{{if .Products}}
 <table>
-<thead><tr><th>Product</th><th>Channels</th><th>Device token</th><th>Created</th></tr></thead>
+<thead><tr><th>Product</th><th>Channels</th><th class="num" title="Manifest fetches in the last 30 days">Fetches</th><th>Device token</th><th>Created</th></tr></thead>
 <tbody>
-{{range .Data.Products}}
-<tr><td><a href="/admin/products/{{.Name}}">{{.Name}}</a></td><td>{{.Channels}}</td>
+{{range .Products}}
+<tr><td><a href="/admin/products/{{.Name}}">{{.Name}}</a></td><td>{{.Channels}}</td><td class="num">{{.Fetches}}</td>
 <td>{{if .RequiresToken}}required{{else}}<span class="muted">none</span>{{end}}</td><td>{{date .CreatedAt}}</td></tr>
 {{end}}
 </tbody>
 </table>
 {{else}}
-<p class="muted">No products yet.</p>
+<p class="muted">No products in this group yet. Put one in it from the product's page.</p>
 {{end}}
-</div>
+{{with .Group}}
+<details class="edit">
+<summary>Edit group</summary>
+<form method="post" action="/admin/groups/{{.ID}}">
+  <input type="hidden" name="csrf" value="{{$csrf}}">
+  <div class="field"><label for="group-name-{{.ID}}">Name</label>
+    <input type="text" id="group-name-{{.ID}}" name="name" value="{{.Name}}" required maxlength="64"></div>
+  <div class="field"><label for="group-description-{{.ID}}">Description</label>
+    <input type="text" id="group-description-{{.ID}}" name="description" value="{{.Description}}" maxlength="200"></div>
+  <button class="btn">Save group</button>
+</form>
+<form method="post" action="/admin/groups/{{.ID}}/delete">
+  <input type="hidden" name="csrf" value="{{$csrf}}">
+  <button class="btn secondary">Delete group</button>
+  <small class="muted">Only an empty group can be deleted.</small>
+</form>
+</details>
+{{end}}
+</details>
+{{end}}
+{{else}}
+<div class="panel"><p class="muted">No products yet.</p></div>
+{{end}}
 
 <div class="panel">
 <h2>New product</h2>
-<p class="muted">A product is one firmware. Devices use <code>{{.Data.PublicURL}}/&lt;product&gt;/</code> as their server, and check <code>&lt;channel&gt;.json</code> there.</p>
+<p class="muted">A product is one firmware, such as one hardware revision of a device. Devices use <code>{{.Data.PublicURL}}/&lt;product&gt;/</code> as their server, and check <code>&lt;channel&gt;.json</code> there.</p>
 <form method="post" action="/admin/products">
-  <input type="hidden" name="csrf" value="{{.Session.CSRF}}">
+  <input type="hidden" name="csrf" value="{{$csrf}}">
   <div class="field"><label for="name">Name</label>
     <input type="text" id="name" name="name" value="{{.Data.Name}}" required maxlength="32" pattern="[a-z0-9-]{1,32}">
     <small>1–32 of a–z, 0–9 and -. It's part of the devices' address.</small></div>
+  {{if .Data.Groups}}<div class="field"><label for="group">Group</label>
+    <select id="group" name="group"><option value="">No group</option>
+    {{$picked := .Data.Group}}{{range .Data.Groups}}<option value="{{.ID}}"{{if eq .ID $picked}} selected{{end}}>{{.Name}}</option>{{end}}
+    </select></div>{{end}}
   <div class="field"><label for="public_key">Public Key</label>
     <textarea id="public_key" name="public_key" required placeholder="-----BEGIN PUBLIC KEY-----">{{.Data.PublicKey}}</textarea>
     <small>The ECDSA P-256 key the sketch passes to <code>setPublicKey()</code>. Every upload must be signed with its Signing Key.</small></div>
   <button class="btn">Create product</button>
+</form>
+</div>
+
+<div class="panel">
+<h2>New group</h2>
+<p class="muted">Groups keep this list readable, for instance one group per device family with a product for each hardware revision. They don't change devices' addresses, tokens or API keys.</p>
+<form method="post" action="/admin/groups">
+  <input type="hidden" name="csrf" value="{{$csrf}}">
+  <div class="field"><label for="new-group-name">Name</label>
+    <input type="text" id="new-group-name" name="name" required maxlength="64"></div>
+  <div class="field"><label for="new-group-description">Description</label>
+    <input type="text" id="new-group-description" name="description" maxlength="200">
+    <small>Optional.</small></div>
+  <button class="btn">Create group</button>
 </form>
 </div>
 {{end}}

@@ -53,6 +53,8 @@ type Product struct {
 	ID           int64
 	Name         string
 	PublicKeyPEM string
+	// GroupID is the product's group, 0 for none.
+	GroupID int64
 	// deviceToken is the SHA-256 of the device token, nil when none is required.
 	deviceToken []byte
 }
@@ -98,15 +100,17 @@ func ProductByName(ctx context.Context, db *sql.DB, name string) (*Product, erro
 	}
 	p := &Product{}
 	var token sql.NullString
+	var group sql.NullInt64
 	err := db.QueryRowContext(ctx,
-		`SELECT id, name, public_key_pem, device_token_sha256 FROM products WHERE name = ?`, name).
-		Scan(&p.ID, &p.Name, &p.PublicKeyPEM, &token)
+		`SELECT id, name, public_key_pem, device_token_sha256, group_id FROM products WHERE name = ?`, name).
+		Scan(&p.ID, &p.Name, &p.PublicKeyPEM, &token, &group)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
+	p.GroupID = group.Int64
 	if token.Valid {
 		if p.deviceToken, err = hex.DecodeString(token.String); err != nil || len(p.deviceToken) != sha256.Size {
 			return nil, fmt.Errorf("product %s: damaged device token hash", name)

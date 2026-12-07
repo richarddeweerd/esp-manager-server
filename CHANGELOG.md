@@ -4,6 +4,10 @@ All notable changes to esp-manager-server are recorded here. The format follows 
 
 ## [Unreleased]
 
+### Added
+
+- Product groups (#11): each product is in one group or none, and the product list shows the groups as sections with their products, Manifest fetches over 30 days per product and a total per group. Groups are created, renamed and deleted (only when empty) on the product list, a product's group is picked on its page or when creating it, and the commands `add-group <name> [description]` and `set-group <product> <group|->` do the same from the command line. Every change is in the audit log. Groups only organise the list; device addresses, tokens, API keys and access don't change. The database moves to schema version 2 when the server starts; a 0.1.x server refuses that database afterwards, so take a `backup` before upgrading.
+
 ## [0.1.1] - 2026-12-07
 
 Fixes from a review of 0.1.0, and admin forms that browsers couldn't submit. No settings change and the database is the same, so upgrading is replacing the image.

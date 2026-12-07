@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -48,6 +49,62 @@ func TestCreatingAProduct(t *testing.T) {
 		t.Error("creating the product isn't in the audit log")
 	}
 	expectPage(t, b.get("/admin/products/nothing"), http.StatusNotFound, "no product called nothing")
+}
+
+func TestProductGroups(t *testing.T) {
+	f, b := newAdminFixture(t)
+	b.login()
+	// Without groups, the list has a single section and the product page points to it.
+	expectPage(t, b.get("/admin/products"), 200, "<h2>No group</h2>", "1 product ·")
+	expectPage(t, b.get("/admin/products/thermostat"), 200, "No groups yet")
+
+	expectPage(t, b.post("/admin/groups", url.Values{"name": {"  "}}), http.StatusBadRequest, "A group needs a name.")
+	expectRedirect(t, b.post("/admin/groups", url.Values{"name": {"Thermostats"}, "description": {"Every revision"}}),
+		"/admin/products")
+	expectPage(t, b.get("/admin/products"), 200, "Created the group Thermostats.", "<h2>Thermostats</h2>",
+		"Every revision", "No products in this group yet.")
+	expectPage(t, b.post("/admin/groups", url.Values{"name": {"thermostats"}}), http.StatusConflict, "a group with that name already")
+	g, err := store.GroupByName(context.Background(), f.s.db, "Thermostats")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gid := strconv.FormatInt(g.ID, 10)
+
+	// A new product can start in the group; an existing one moves on its page.
+	key := publicPEM(t, newKey(t))
+	expectRedirect(t, b.post("/admin/products", url.Values{"name": {"thermostat-r2"}, "public_key": {key}, "group": {gid}}),
+		"/admin/products/thermostat-r2")
+	b.get("/admin/products/thermostat")
+	expectPage(t, b.post("/admin/products/thermostat/group", url.Values{"group": {"x"}}), http.StatusBadRequest, "Pick a group")
+	expectPage(t, b.post("/admin/products/thermostat/group", url.Values{"group": {"999"}}), http.StatusBadRequest, "no longer exists")
+	expectRedirect(t, b.post("/admin/products/thermostat/group", url.Values{"group": {gid}}), "/admin/products/thermostat")
+	expectPage(t, b.get("/admin/products/thermostat"), 200, `value="`+gid+`" selected`)
+	page := b.get("/admin/products")
+	expectPage(t, page, 200, "2 products ·")
+	if strings.Contains(page.Body.String(), "<h2>No group</h2>") {
+		t.Error("an empty No group section is shown")
+	}
+
+	// Rename; deleting needs an empty group.
+	expectRedirect(t, b.post("/admin/groups/"+gid, url.Values{"name": {"Thermostat family"}}), "/admin/products")
+	expectPage(t, b.get("/admin/products"), 200, "<h2>Thermostat family</h2>")
+	expectPage(t, b.post("/admin/groups/"+gid+"/delete", nil), http.StatusConflict, "Only an empty group can be deleted")
+	expectPage(t, b.post("/admin/groups/999/delete", nil), http.StatusNotFound)
+	for _, p := range []string{"thermostat", "thermostat-r2"} {
+		b.get("/admin/products/" + p)
+		expectRedirect(t, b.post("/admin/products/"+p+"/group", url.Values{"group": {""}}), "/admin/products/"+p)
+	}
+	expectRedirect(t, b.post("/admin/groups/"+gid+"/delete", nil), "/admin/products")
+	if groups, _ := store.Groups(context.Background(), f.s.db); len(groups) != 0 {
+		t.Errorf("groups left: %+v", groups)
+	}
+	if n := auditCount(t, f.s, "set-group", localActor); n != 4 {
+		t.Errorf("%d set-group entries in the audit log, want 4", n)
+	}
+
+	// Group forms need the CSRF token like every other form.
+	b.csrf = "wrong"
+	expectPage(t, b.post("/admin/groups", url.Values{"name": {"Heaters"}}), http.StatusForbidden)
 }
 
 func TestUploadPromoteMakeCurrentAndDelete(t *testing.T) {

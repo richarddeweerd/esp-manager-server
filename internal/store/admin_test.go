@@ -207,7 +207,7 @@ func TestListProductsAndKeys(t *testing.T) {
 	testProduct(t, db, "heater")
 	release(t, db, p, "stable", "1.0.0", sha('a'))
 	SetDeviceToken(ctx, db, p.ID, "a-long-device-token")
-	list, err := ListProducts(ctx, db)
+	list, err := ListProducts(ctx, db, time.Now())
 	if err != nil || len(list) != 2 || list[0].Name != "heater" || list[1].Channels != 1 || !list[1].RequiresToken {
 		t.Fatalf("products %+v %v", list, err)
 	}

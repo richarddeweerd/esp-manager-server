@@ -16,7 +16,8 @@ import (
 const cliActor = "command line"
 
 func manage(ctx context.Context, cmd string, args []string, e env) int {
-	want := map[string][2]int{"add-product": {2, 2}, "set-device-token": {1, 1}, "add-key": {2, 3}, "revoke-key": {1, 1}}[cmd]
+	want := map[string][2]int{"add-product": {2, 2}, "set-device-token": {1, 1}, "add-key": {2, 3}, "revoke-key": {1, 1},
+		"add-group": {1, 2}, "set-group": {2, 2}}[cmd]
 	if len(args) < want[0] || len(args) > want[1] {
 		fmt.Fprint(e.stderr, usage)
 		return exitUsage
@@ -97,6 +98,39 @@ func manage(ctx context.Context, cmd string, args []string, e env) int {
 				return err
 			}
 			fmt.Fprintln(e.stdout, key)
+		case "add-group":
+			description := ""
+			if len(args) == 2 {
+				description = args[1]
+			}
+			g, err := store.CreateGroup(ctx, db, args[0], description, cliActor)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(e.stdout, "added the group %s\n", g.Name)
+		case "set-group":
+			p, err := product(args[0])
+			if err != nil {
+				return err
+			}
+			var id int64
+			if args[1] != "-" {
+				g, err := store.GroupByName(ctx, db, args[1])
+				if errors.Is(err, store.ErrNotFound) {
+					return fmt.Errorf("there's no group %q", args[1])
+				} else if err != nil {
+					return err
+				}
+				id = g.ID
+			}
+			if err := store.SetProductGroup(ctx, db, p, id, cliActor); err != nil {
+				return err
+			}
+			if id == 0 {
+				fmt.Fprintf(e.stdout, "%s is in no group now\n", p.Name)
+			} else {
+				fmt.Fprintf(e.stdout, "%s is in %s now\n", p.Name, args[1])
+			}
 		case "revoke-key":
 			id := strings.TrimPrefix(args[0], "espms_")
 			id, _, _ = strings.Cut(id, "_")

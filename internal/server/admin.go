@@ -32,12 +32,16 @@ func (s *Server) adminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /admin/products/{product}/keys", s.checkedForm(s.createKey))
 	mux.HandleFunc("POST /admin/products/{product}/keys/{id}/revoke", s.checkedForm(s.revokeKey))
 	mux.HandleFunc("GET /admin/audit", s.loggedIn(s.auditPage))
+	s.groupRoutes(mux)
 }
 
 type productsData struct {
-	Products        []store.ProductSummary
+	Sections        []groupSection
+	Groups          []store.Group
+	Count           int
 	PublicURL       string
 	Name, PublicKey string
+	Group           int64
 }
 
 func (s *Server) productsPage(w http.ResponseWriter, r *http.Request) {
@@ -46,13 +50,20 @@ func (s *Server) productsPage(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) showProducts(w http.ResponseWriter, r *http.Request, status int, problem, name, key string) {
 	sess := s.session(r)
-	list, err := store.ListProducts(r.Context(), s.db)
+	list, err := store.ListProducts(r.Context(), s.db, time.Now())
 	if err != nil {
 		s.pageError(w, r, sess, err)
 		return
 	}
+	groups, err := store.Groups(r.Context(), s.db)
+	if err != nil {
+		s.pageError(w, r, sess, err)
+		return
+	}
+	group, _ := groupID(r.PostForm.Get("group"))
 	s.render(w, status, "products", view{Title: "Products", Session: sess, Error: problem, Message: flash(w, r),
-		Data: productsData{Products: list, PublicURL: s.cfg.PublicURL.String(), Name: name, PublicKey: key}})
+		Data: productsData{Sections: sections(groups, list), Groups: groups, Count: len(list),
+			PublicURL: s.cfg.PublicURL.String(), Name: name, PublicKey: key, Group: group}})
 }
 
 func (s *Server) createProduct(w http.ResponseWriter, r *http.Request) {
@@ -70,9 +81,20 @@ func (s *Server) createProduct(w http.ResponseWriter, r *http.Request) {
 		s.showProducts(w, r, http.StatusConflict, "There's a product called "+name+" already.", name, key)
 		return
 	}
+	group, ok := groupID(r.PostForm.Get("group"))
+	if !ok {
+		s.showProducts(w, r, http.StatusBadRequest, "Pick a group from the list.", name, key)
+		return
+	}
 	p, err := store.CreateProduct(r.Context(), s.db, name, key)
 	if err == nil {
 		err = store.Audit(r.Context(), s.db, sess.User.Actor(), "create-product", p.Name, map[string]any{})
+	}
+	if err == nil && group != 0 {
+		// A group deleted meanwhile leaves the product in none.
+		if err = store.SetProductGroup(r.Context(), s.db, p, group, sess.User.Actor()); errors.Is(err, store.ErrNotFound) {
+			err = nil
+		}
 	}
 	if err != nil {
 		s.pageError(w, r, sess, err)
@@ -98,6 +120,7 @@ func (s *Server) adminProduct(w http.ResponseWriter, r *http.Request) *store.Pro
 
 type productData struct {
 	Product      *store.Product
+	Groups       []store.Group
 	Channels     []*store.Channel
 	Keys         []store.APIKeyInfo
 	PublicURL    string
@@ -125,6 +148,11 @@ func (s *Server) showProduct(w http.ResponseWriter, r *http.Request, p *store.Pr
 		s.pageError(w, r, sess, err)
 		return
 	}
+	groups, err := store.Groups(r.Context(), s.db)
+	if err != nil {
+		s.pageError(w, r, sess, err)
+		return
+	}
 	now := time.Now()
 	fetches, err := store.ProductCounts(r.Context(), s.db, p.ID, store.CountManifest, now)
 	if err != nil {
@@ -137,7 +165,7 @@ func (s *Server) showProduct(w http.ResponseWriter, r *http.Request, p *store.Pr
 		return
 	}
 	s.render(w, status, "product", view{Title: p.Name, Session: sess, Error: problem, Message: flash(w, r),
-		Data: productData{Product: p, Channels: channels, Keys: keys, PublicURL: s.cfg.PublicURL.String(),
+		Data: productData{Product: p, Groups: groups, Channels: channels, Keys: keys, PublicURL: s.cfg.PublicURL.String(),
 			Channel: channel, MaxImageSize: s.cfg.MaxImageSize, Fetches: fetches, Downloads: downloads}})
 }
 

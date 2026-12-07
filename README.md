@@ -144,6 +144,8 @@ A session lasts 12 hours without a request, and 24 hours at most: group membersh
 
 Each **product** has its own Public Key, its devices' address (`<PUBLIC_URL>/<product>/`), its channels, an optional device token and its API keys. A product's name is 1–32 lower-case letters, digits and hyphens, other than the server's own paths (`admin`, `api` and the like).
 
+**Groups** keep the product list readable: each product is in one group or none, and the list shows each group with its products, their Manifest fetches over 30 days, and a total. A common layout is a group per device family with a product per hardware revision (`thermostat-r1`, `thermostat-r2`), since each revision is built and signed separately. Create, rename and delete groups on the product list (only an empty group can be deleted), and pick a product's group on its page, or with `add-group` and `set-group` on the command line. Groups only organise the list: they don't change device addresses, device tokens, API keys or who may do what.
+
 A **release** is an image and its Manifest on one channel. Upload them on the product's page or [from CI](#uploads-from-ci). The server checks, before anything is published:
 
 - the Manifest reads the way an EspManager device reads it, and its `manifestSignature` verifies with the product's Public Key **for the channel it's uploaded to**;
@@ -156,7 +158,7 @@ A release passes all of them or nothing changes. The server rewrites only the Ma
 
 **History**: each channel keeps every release uploaded to it. *Make current* on a release's page serves it again, for example to stop an update that turned out bad. Devices that already installed the newer version keep it, since they never install an older one unless you sign a downgrade for it; the page explains this. A release no channel serves can be deleted; its image goes once no release uses it.
 
-The product page shows, per UTC day, how often each channel's Manifest was fetched (devices checking for updates) and how often each image was downloaded whole. No addresses or device details are kept. The **audit log** (in the menu, and per product) lists logins, uploads, *Make current*, deletes, and token and key changes, with who did them. Counts and audit entries are kept for 400 days.
+The product page shows, per UTC day, how often each channel's Manifest was fetched (devices checking for updates) and how often each image was downloaded whole. No addresses or device details are kept. The **audit log** (in the menu, and per product) lists logins, uploads, *Make current*, deletes, token and key changes, and group changes, with who did them. Counts and audit entries are kept for 400 days.
 
 ## Uploads from CI
 
