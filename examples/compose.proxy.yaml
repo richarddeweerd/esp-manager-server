@@ -6,7 +6,7 @@
 #   docker compose -f compose.proxy.yaml up -d
 services:
   esp-manager-server:
-    image: ghcr.io/richarddeweerd/esp-manager-server:0.1
+    image: ghcr.io/richarddeweerd/esp-manager-server:0.2
     restart: unless-stopped
     environment:
       PUBLIC_URL: https://updates.example.com
