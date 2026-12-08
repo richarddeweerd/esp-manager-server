@@ -30,7 +30,7 @@ You need a host name that points at a machine with Docker, reachable from the in
      -v "$PWD/admin-password:/run/secrets/admin-password:ro" \
      -e PUBLIC_URL=https://updates.example.com -e TLS_MODE=acme \
      -e ADMIN_USER=admin -e ADMIN_PASSWORD_FILE=/run/secrets/admin-password \
-     ghcr.io/richarddeweerd/esp-manager-server:0.1
+     ghcr.io/richarddeweerd/esp-manager-server:0.2
    ```
 
    The first HTTPS request gets the certificate, which takes a few seconds.
@@ -218,7 +218,7 @@ writes the database and every image it uses to one `.tar.gz`, while the server r
 To restore, start from an empty volume and run `restore` before the server starts on it:
 
 ```bash
-docker run --rm -i -v esp-manager-data-new:/data ghcr.io/richarddeweerd/esp-manager-server:0.1 \
+docker run --rm -i -v esp-manager-data-new:/data ghcr.io/richarddeweerd/esp-manager-server:0.2 \
   restore - < backup-2026-01-31.tar.gz
 ```
 
@@ -226,7 +226,7 @@ It refuses a volume that already has a database, takes only the database and ima
 
 ## Upgrading
 
-Pull the new image and recreate the container. The server updates the database by itself at start-up; it refuses a database from a newer version, so going back to an older image needs a backup made before the upgrade. Versions follow [semantic versioning](https://semver.org/): `0.1` follows the `0.1.x` fixes, `latest` follows every release, and every change is in the [CHANGELOG](CHANGELOG.md). Take a backup before a new minor version.
+Pull the new image and recreate the container. The server updates the database by itself at start-up; it refuses a database from a newer version, so going back to an older image needs a backup made before the upgrade. Versions follow [semantic versioning](https://semver.org/): `0.2` follows the `0.2.x` fixes, `latest` follows every release, and every change is in the [CHANGELOG](CHANGELOG.md). Take a backup before a new minor version.
 
 ## Contributing
 

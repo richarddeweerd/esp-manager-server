@@ -4,6 +4,10 @@ All notable changes to esp-manager-server are recorded here. The format follows 
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-08
+
+Product groups to keep the product list organised. The database moves to schema version 2 at start-up and 0.1.x refuses it afterwards, so take a `backup` before upgrading; settings don't change.
+
 ### Added
 
 - Product groups (#11): each product is in one group or none, and the product list shows the groups as sections with their products, Manifest fetches over 30 days per product and a total per group. Groups are created, renamed and deleted (only when empty) on the product list, a product's group is picked on its page or when creating it, and the commands `add-group <name> [description]` and `set-group <product> <group|->` do the same from the command line. Every change is in the audit log. Groups only organise the list; device addresses, tokens, API keys and access don't change. The database moves to schema version 2 when the server starts; a 0.1.x server refuses that database afterwards, so take a `backup` before upgrading.
@@ -44,6 +48,7 @@ The first release: an Update Server for EspManager 0.7.0 and later.
 - `SQLITE_JOURNAL_MODE=delete` for volumes on NFS.
 - A Docker image, `ghcr.io/richarddeweerd/esp-manager-server`, for linux/amd64, running as a non-root user with its data in `/data`.
 
-[Unreleased]: https://github.com/richarddeweerd/esp-manager-server/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/richarddeweerd/esp-manager-server/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/richarddeweerd/esp-manager-server/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/richarddeweerd/esp-manager-server/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/richarddeweerd/esp-manager-server/releases/tag/v0.1.0
