@@ -25,7 +25,7 @@ func TestOpenCreatesTheSchema(t *testing.T) {
 		t.Errorf("Version = %d, %v; want %d", v, err, len(migrations))
 	}
 	for _, table := range []string{"products", "images", "releases", "channels", "users", "sessions",
-		"api_keys", "audit_log", "daily_counts"} {
+		"api_keys", "audit_log", "daily_counts", "product_groups"} {
 		var n int
 		if err := db.QueryRowContext(ctx,
 			`SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name = ?`, table).Scan(&n); err != nil || n != 1 {

@@ -19,14 +19,20 @@ type ProductSummary struct {
 	RequiresToken bool
 	Channels      int
 	CreatedAt     time.Time
+	// GroupID is the product's group, 0 for none.
+	GroupID int64
+	// Fetches is the Manifest fetches in the last 30 days, today included.
+	Fetches int64
 }
 
 // ListProducts returns every product, by name.
-func ListProducts(ctx context.Context, db *sql.DB) ([]ProductSummary, error) {
+func ListProducts(ctx context.Context, db *sql.DB, now time.Time) ([]ProductSummary, error) {
 	rows, err := db.QueryContext(ctx, `
-		SELECT p.name, p.device_token_sha256 IS NOT NULL, p.created_at,
-			(SELECT count(*) FROM channels c WHERE c.product_id = p.id)
-		FROM products p ORDER BY p.name`)
+		SELECT p.name, p.device_token_sha256 IS NOT NULL, p.created_at, coalesce(p.group_id, 0),
+			(SELECT count(*) FROM channels c WHERE c.product_id = p.id),
+			(SELECT coalesce(sum(d.count), 0) FROM daily_counts d
+				WHERE d.product_id = p.id AND d.kind = ? AND d.day >= ?)
+		FROM products p ORDER BY p.name`, CountManifest, Day(now.AddDate(0, 0, -29)))
 	if err != nil {
 		return nil, err
 	}
@@ -35,7 +41,7 @@ func ListProducts(ctx context.Context, db *sql.DB) ([]ProductSummary, error) {
 	for rows.Next() {
 		var p ProductSummary
 		var created int64
-		if err := rows.Scan(&p.Name, &p.RequiresToken, &created, &p.Channels); err != nil {
+		if err := rows.Scan(&p.Name, &p.RequiresToken, &created, &p.GroupID, &p.Channels, &p.Fetches); err != nil {
 			return nil, err
 		}
 		p.CreatedAt = time.Unix(created, 0)

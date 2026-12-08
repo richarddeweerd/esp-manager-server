@@ -12,6 +12,8 @@
 //	set-device-token <product>            the token on standard input; empty removes it
 //	add-key <product> <name> [channel,…]  prints the new API key once
 //	revoke-key <id>
+//	add-group <name> [description]
+//	set-group <product> <group|->
 package main
 
 import (
@@ -59,6 +61,10 @@ commands:
                  it's printed once
   revoke-key <id>
                  stop an API key from working (the id is the part after espms_)
+  add-group <name> [description]
+                 add a product group, which only organises the admin interface's list
+  set-group <product> <group|->
+                 put a product in a group, or in none with -
 
   backup <file.tar.gz | ->
                  write the database and images to one file (or standard output)
@@ -102,7 +108,7 @@ func run(ctx context.Context, args []string, e env) int {
 		cmd, args = args[0], args[1:]
 	}
 	switch cmd {
-	case "add-product", "set-device-token", "add-key", "revoke-key":
+	case "add-product", "set-device-token", "add-key", "revoke-key", "add-group", "set-group":
 		return manage(ctx, cmd, args, e)
 	case "backup", "restore":
 		if len(args) != 1 {

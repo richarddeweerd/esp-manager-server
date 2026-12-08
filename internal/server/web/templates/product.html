@@ -5,6 +5,23 @@
 <p class="muted">Devices: <code>esp.updates().setServer("{{.Data.PublicURL}}/{{$p}}/");</code> · <a href="/admin/audit?product={{$p}}">Audit log</a></p>
 
 <div class="panel">
+<h2>Group</h2>
+{{if .Data.Groups}}
+<form method="post" action="/admin/products/{{$p}}/group">
+  <input type="hidden" name="csrf" value="{{$csrf}}">
+  {{$g := .Data.Product.GroupID}}
+  <div class="field"><label for="group">{{$p}} is in</label>
+    <select id="group" name="group"><option value=""{{if eq $g 0}} selected{{end}}>No group</option>
+    {{range .Data.Groups}}<option value="{{.ID}}"{{if eq .ID $g}} selected{{end}}>{{.Name}}</option>{{end}}
+    </select></div>
+  <button class="btn">Save</button>
+</form>
+{{else}}
+<p class="muted">No groups yet. Create them on the <a href="/admin/products">product list</a>.</p>
+{{end}}
+</div>
+
+<div class="panel">
 <h2>Channels</h2>
 <p class="muted">Counts are per UTC day, with no addresses kept: a device checking for updates fetches the Manifest; a download is an image sent whole. Releases that share an image share its downloads.</p>
 {{$downloads := .Data.Downloads}}

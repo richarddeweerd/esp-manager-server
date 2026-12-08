@@ -107,7 +107,7 @@ func TestServeStartsOnAnEmptyVolume(t *testing.T) {
 		t.Fatal("serve didn't stop")
 	}
 	out := stdout.String()
-	for _, want := range []string{`"msg":"starting"`, `"schema_version":1`, `"local_login":true`,
+	for _, want := range []string{`"msg":"starting"`, `"schema_version":2`, `"local_login":true`,
 		`"oidc_login":false`, `"msg":"stopped"`} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the log lacks %s:\n%s", want, out)
@@ -235,10 +235,34 @@ func TestManagementCommands(t *testing.T) {
 	if code, _, _ := cmd("", "add-key", "thermostat"); code != exitUsage {
 		t.Error("add-key without a name")
 	}
+
+	// Groups.
+	if code, out, errOut := cmd("", "add-group", "Thermostats", "every revision"); code != exitOK || !strings.Contains(out, "added the group Thermostats") {
+		t.Errorf("add-group: %d %q %q", code, out, errOut)
+	}
+	if code, _, errOut := cmd("", "add-group", "thermostats"); code != exitFailed || !strings.Contains(errOut, "already") {
+		t.Errorf("add-group twice: %d %q", code, errOut)
+	}
+	if code, out, errOut := cmd("", "set-group", "thermostat", "thermostats"); code != exitOK || !strings.Contains(out, "is in thermostats now") {
+		t.Errorf("set-group: %d %q %q", code, out, errOut)
+	}
+	if p, _ := store.ProductByName(context.Background(), db, "thermostat"); p.GroupID == 0 {
+		t.Error("set-group didn't put the product in the group")
+	}
+	if code, _, errOut := cmd("", "set-group", "thermostat", "nothing"); code != exitFailed || !strings.Contains(errOut, `no group "nothing"`) {
+		t.Errorf("set-group to an unknown group: %d %q", code, errOut)
+	}
+	if code, out, _ := cmd("", "set-group", "thermostat", "-"); code != exitOK || !strings.Contains(out, "in no group") {
+		t.Errorf("set-group -: %d %q", code, out)
+	}
+	if code, _, _ := cmd("", "set-group", "thermostat"); code != exitUsage {
+		t.Error("set-group without a group")
+	}
+
 	var actions int
 	db.QueryRow(`SELECT count(*) FROM audit_log WHERE actor = 'command line'`).Scan(&actions)
-	if actions != 4 {
-		t.Errorf("%d audit entries, want 4 (product, key, token, revoke)", actions)
+	if actions != 7 {
+		t.Errorf("%d audit entries, want 7 (product, key, token, revoke, group, set-group twice)", actions)
 	}
 }
 
