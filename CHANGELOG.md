@@ -4,6 +4,14 @@ All notable changes to esp-manager-server are recorded here. The format follows 
 
 ## [Unreleased]
 
+### Changed
+
+- The GitLab and GitHub CI examples send `firmware.factory.bin` with each release, so it can be installed on new devices from the admin interface.
+
+### Fixed
+
+- The GitLab CI example's upload command was read by YAML as a key (`Authorization: Bearer …`), so GitLab refused the job; it's a folded string now.
+
 ## [0.3.0] - 2026-12-11
 
 Installing a release on an empty device from the browser. The database moves to schema version 3 at start-up and 0.2.x refuses it afterwards, so take a `backup` before upgrading; settings don't change. A reverse proxy must allow uploads of twice `MAX_IMAGE_SIZE` plus 1 MiB.

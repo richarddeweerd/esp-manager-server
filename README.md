@@ -192,7 +192,7 @@ The answer is JSON: `201` with the release, `200` with `"unchanged": true` when 
 | `version-exists`, `older-than-current` | 409 | The channel has this version, or a newer one current. |
 | `downgrade-not-from-current` | 409 | A downgrade whose `downgradeFrom` doesn't name the channel's current version: devices running it would ignore it. |
 
-[`examples/gitlab-ci.yml`](examples/gitlab-ci.yml) and [`examples/github-workflow.yml`](examples/github-workflow.yml) sign and upload every tagged build to `beta`.
+[`examples/gitlab-ci.yml`](examples/gitlab-ci.yml) and [`examples/github-workflow.yml`](examples/github-workflow.yml) sign and upload every tagged build to `beta`, with its factory image.
 
 ## Devices
 
