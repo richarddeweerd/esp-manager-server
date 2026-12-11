@@ -109,7 +109,7 @@ func TestTheProductPageShowsCounts(t *testing.T) {
 		}
 	}
 	expectPage(t, b.get("/admin/products/thermostat"), http.StatusOK,
-		"Manifest fetches: 7 today · 7 in 7 days · 27 in 30 days", "2 / 7")
+		"7 checks today · 7 this week · 27 in 30 days", "2 / 7")
 }
 
 func releaseSHA(t *testing.T, f *uploadFixture, version string) string {
