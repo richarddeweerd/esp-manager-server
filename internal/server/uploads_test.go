@@ -120,7 +120,7 @@ func (f *uploadFixture) post(product, key string, parts ...part) *httptest.Respo
 	var body bytes.Buffer
 	mw := multipart.NewWriter(&body)
 	for _, p := range parts {
-		if p.name == "image" || p.name == "manifest" {
+		if p.name == "image" || p.name == "manifest" || p.name == "factory" {
 			w, _ := mw.CreateFormFile(p.name, p.name)
 			w.Write([]byte(p.value))
 		} else {

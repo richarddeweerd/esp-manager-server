@@ -21,7 +21,8 @@ import (
 
 var ctx = context.Background()
 
-// dataDir makes a data folder with two products and three releases, two of which share an image.
+// dataDir makes a data folder with two products and three releases, two of which share an image,
+// and one of which has a factory image.
 func dataDir(t *testing.T) (string, *sql.DB, map[string][]byte) {
 	t.Helper()
 	dir := t.TempDir()
@@ -35,10 +36,10 @@ func dataDir(t *testing.T) (string, *sql.DB, map[string][]byte) {
 		t.Fatal(err)
 	}
 	images := map[string][]byte{}
-	for _, r := range []struct{ product, channel, version, image string }{
-		{"thermostat", "beta", "1.1.0", "image b"},
-		{"thermostat", "stable", "1.1.0", "image b"},
-		{"heater", "stable", "2.0.0", "image h"},
+	for _, r := range []struct{ product, channel, version, image, factory string }{
+		{"thermostat", "beta", "1.1.0", "image b", ""},
+		{"thermostat", "stable", "1.1.0", "image b", ""},
+		{"heater", "stable", "2.0.0", "image h", "bootloader, partitions and image h"},
 	} {
 		p, err := store.ProductByName(ctx, db, r.product)
 		if errors.Is(err, store.ErrNotFound) {
@@ -51,10 +52,24 @@ func dataDir(t *testing.T) (string, *sql.DB, map[string][]byte) {
 		sha := hex.EncodeToString(sum[:])
 		images[r.product+"/"+sha] = []byte(r.image)
 		m := fmt.Sprintf(`{"version":"%s","url":"x.bin","size":%d,"sha256":"%s"}`, r.version, len(r.image), sha)
-		if _, err := store.Publish(ctx, db, store.NewRelease{Product: p, Channel: r.channel, Version: r.version,
-			SHA256: sha, Size: int64(len(r.image)), Manifest: m, UploadedBy: "test"}, func() error {
+		rel := store.NewRelease{Product: p, Channel: r.channel, Version: r.version,
+			SHA256: sha, Size: int64(len(r.image)), Manifest: m, UploadedBy: "test"}
+		var factorySHA string
+		if r.factory != "" {
+			fsum := sha256.Sum256([]byte(r.factory))
+			factorySHA = hex.EncodeToString(fsum[:])
+			images[r.product+"/"+factorySHA] = []byte(r.factory)
+			rel.Factory = &store.FactoryImage{AppSHA256: sha, SHA256: factorySHA, Size: int64(len(r.factory)),
+				Chip: "ESP32-S3", ChipID: 9, FlashSize: 8 << 20}
+		}
+		if _, err := store.Publish(ctx, db, rel, func() error {
 			d := filepath.Join(dir, "images", r.product)
 			os.MkdirAll(d, 0o700)
+			if factorySHA != "" {
+				if err := os.WriteFile(filepath.Join(d, factorySHA+".bin"), []byte(r.factory), 0o600); err != nil {
+					return err
+				}
+			}
 			return os.WriteFile(filepath.Join(d, sha+".bin"), []byte(r.image), 0o600)
 		}); err != nil {
 			t.Fatal(err)
@@ -71,7 +86,7 @@ func TestBackupAndRestore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sum.Products != 2 || sum.Images != 2 {
+	if sum.Products != 2 || sum.Images != 3 {
 		t.Errorf("backed up %+v", sum)
 	}
 	if left, _ := filepath.Glob(filepath.Join(dir, ".backup-*")); len(left) != 0 {
@@ -83,7 +98,7 @@ func TestBackupAndRestore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Products != 2 || got.Images != 2 {
+	if got.Products != 2 || got.Images != 3 {
 		t.Errorf("restored %+v", got)
 	}
 	for name, want := range images {

@@ -9,6 +9,7 @@
 <tr><th>Uploaded</th><td>{{datetime $r.UploadedAt}} by {{$r.UploadedBy}}</td></tr>
 <tr><th>Image</th><td class="mono">{{$r.SHA256}} · {{bytes $r.Size}}</td></tr>
 {{if $r.DowngradeFrom}}<tr><th>Downgrade from</th><td>{{$r.DowngradeFrom}}</td></tr>{{end}}
+<tr><th>Factory image</th><td>{{with .Data.Factory}}<span class="mono">{{.SHA256}} · {{bytes .Size}}</span> · {{.Chip}}, {{bytes .FlashSize}} of flash{{else}}<span class="muted">none</span>{{end}}</td></tr>
 <tr><th>Notes</th><td>{{if $r.Notes}}{{$r.Notes}}{{else}}<span class="muted">none</span>{{end}}</td></tr>
 </table>
 <h3>Manifest as uploaded</h3>
@@ -30,7 +31,7 @@
 
 <div class="panel">
 <h2>Delete</h2>
-<p>Removes {{$r.Version}} from {{$r.Channel}}'s history{{if .Data.LastUse}}, and its image, which no other release uses{{end}}. It can be uploaded again later.</p>
+<p>Removes {{$r.Version}} from {{$r.Channel}}'s history{{if .Data.LastUse}}, and its image{{if .Data.Factory}} and factory image{{end}}, which no other release uses{{end}}. It can be uploaded again later.</p>
 <form method="post" action="/admin/products/{{$p}}/releases/{{$r.ID}}/delete">
   <input type="hidden" name="csrf" value="{{.Session.CSRF}}">
   <label class="check"><input type="checkbox" name="confirm" value="1" required> Delete {{$r.Version}} from {{$r.Channel}}</label>

@@ -1,0 +1,32 @@
+{{define "title"}}Install {{.Data.Product.Name}}{{end}}
+{{define "content"}}
+{{$d := .Data}}{{$p := $d.Product.Name}}{{$r := $d.Release}}{{$f := $d.Factory}}
+<p><a href="/admin/products/{{$p}}">← {{$p}}</a></p>
+<h1>Install {{$p}} on a device</h1>
+
+<section id="install" class="panel" data-product="{{$p}}" data-release="{{$r.ID}}" data-factory-url="{{$d.FactoryURL}}"
+  data-factory-size="{{$f.Size}}" data-factory-sha256="{{$f.SHA256}}" data-chip="{{$f.Chip}}" data-chip-id="{{$f.ChipID}}"
+  data-flash-size="{{$f.FlashSize}}">
+<p>Writes the whole flash of a board connected to this computer over USB: the bootloader, the partition table and {{$p}} {{$r.Version}}, the release {{$d.Channel}} serves. The board then starts as a new device: its Provisioning Portal opens for setting it up from a phone.</p>
+<table>
+<tr><th>Release</th><td><a href="/admin/products/{{$p}}/releases/{{$r.ID}}">{{$r.Version}}</a> on {{$d.Channel}}</td></tr>
+<tr><th>Board</th><td>{{$f.Chip}} with at least {{bytes $f.FlashSize}} of flash</td></tr>
+<tr><th>Factory image</th><td class="mono">{{$f.SHA256}} · {{bytes $f.Size}}</td></tr>
+</table>
+
+<noscript><p class="bad">The install page needs JavaScript.</p></noscript>
+<p id="install-unsupported" class="bad" hidden>This browser can't reach USB serial ports. Open this page in Chrome or Edge on a computer (Web Serial isn't in Safari, Firefox or phone browsers).</p>
+
+<div id="install-ready" hidden>
+<p class="muted">Connect the board, then choose its serial port when the browser asks. If it doesn't connect, hold the board's BOOT button while pressing RESET (or while plugging it in) and try again.</p>
+<label class="check"><input type="checkbox" id="install-erase" checked> Erase the whole flash first: also removes Saved Networks, Settings and the management password from a board that was in use</label>
+<button class="btn" id="install-start" type="button">Connect and install</button>
+<progress id="install-progress" max="1" value="0" hidden></progress>
+<p id="install-status" role="status"></p>
+<details><summary>Log</summary><pre id="install-log"></pre></details>
+</div>
+<input type="hidden" id="install-csrf" value="{{.Session.CSRF}}">
+</section>
+<p class="muted">Flashing uses esptool-js {{$d.EsptoolVersion}} by Espressif (Apache License 2.0), served by this server.</p>
+<script type="module" src="/static/install.js"></script>
+{{end}}

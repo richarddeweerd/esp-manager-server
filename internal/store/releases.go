@@ -24,6 +24,9 @@ type NewRelease struct {
 	// DowngradeFrom is the versions the Manifest's downgradeFrom names, as written.
 	DowngradeFrom []string
 	UploadedBy    string
+	// Factory, when set, is the factory image uploaded with the release. It's stored with the app
+	// image, replacing the one that had, also when the release itself changes nothing.
+	Factory *FactoryImage
 }
 
 // Conflict is why a release can't be published on its channel.
@@ -50,6 +53,8 @@ type Published struct {
 	Previous string
 	// Unchanged is set when the same Manifest was already the channel's current release.
 	Unchanged bool
+	// ReplacedFactory is the SHA-256 of a factory image the upload replaced, whose file can go.
+	ReplacedFactory string
 }
 
 // Publish stores the release and makes it its channel's current one, in one transaction:
@@ -60,8 +65,9 @@ type Published struct {
 //     release is a downgrade, and a downgrade-not-from-current Conflict when its downgradeFrom
 //     doesn't name the current version, since devices running that version would ignore it.
 //
-// placeImage runs once those checks pass, before the transaction commits, to put the image where
-// devices fetch it, so no device ever reads a Manifest whose image isn't there.
+// placeImage runs once those checks pass, before the transaction commits, to put the image (and the
+// factory image, if any) where they're fetched from, so no device ever reads a Manifest whose
+// image isn't there.
 func Publish(ctx context.Context, db *sql.DB, r NewRelease, placeImage func() error) (*Published, error) {
 	version, err := manifest.ParseSemVer(r.Version)
 	if err != nil {
@@ -84,7 +90,10 @@ func Publish(ctx context.Context, db *sql.DB, r NewRelease, placeImage func() er
 		return nil, err
 	case currentManifest == r.Manifest:
 		out.Unchanged = true
-		return out, nil
+		if r.Factory == nil {
+			return out, nil
+		}
+		return out, addFactory(ctx, tx, r, out, placeImage)
 	default:
 		current, err := manifest.ParseSemVer(out.Previous)
 		if err != nil {
@@ -129,16 +138,41 @@ func Publish(ctx context.Context, db *sql.DB, r NewRelease, placeImage func() er
 		r.Product.ID, r.Channel, id, now); err != nil {
 		return nil, err
 	}
-	if err := audit(ctx, tx, r.UploadedBy, "upload", r.Product.Name, map[string]any{
+	detail := map[string]any{
 		"channel": r.Channel, "version": r.Version, "sha256": r.SHA256, "previous": out.Previous,
 		"downgrade": r.Downgrade,
-	}); err != nil {
+	}
+	if r.Factory != nil {
+		if out.ReplacedFactory, err = setFactoryImage(ctx, tx, r.Product.ID, r.Factory); err != nil {
+			return nil, err
+		}
+		detail["factory_sha256"], detail["chip"] = r.Factory.SHA256, r.Factory.Chip
+	}
+	if err := audit(ctx, tx, r.UploadedBy, "upload", r.Product.Name, detail); err != nil {
 		return nil, err
 	}
 	if err := placeImage(); err != nil {
 		return nil, err
 	}
 	return out, tx.Commit()
+}
+
+// addFactory stores the factory image uploaded with a release the channel serves already.
+func addFactory(ctx context.Context, tx *sql.Tx, r NewRelease, out *Published, placeImage func() error) error {
+	var err error
+	if out.ReplacedFactory, err = setFactoryImage(ctx, tx, r.Product.ID, r.Factory); err != nil {
+		return err
+	}
+	if err := audit(ctx, tx, r.UploadedBy, "add-factory-image", r.Product.Name, map[string]any{
+		"channel": r.Channel, "version": r.Version, "sha256": r.SHA256, "factory_sha256": r.Factory.SHA256,
+		"chip": r.Factory.Chip,
+	}); err != nil {
+		return err
+	}
+	if err := placeImage(); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 type execer interface {
