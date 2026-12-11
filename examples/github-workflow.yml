@@ -38,6 +38,8 @@ jobs:
           python3 sign-firmware.py sign --key signing-key.pem --version "$VERSION" --channel beta \
             --notes "Built from ${GITHUB_SHA::8}" --out beta.json "$IMAGE"
           rm signing-key.pem
+          # The factory image lets the admin interface install the release on new devices.
           curl --fail-with-body -H "Authorization: Bearer ${UPDATES_KEY}" \
             -F channel=beta -F manifest=@beta.json -F image=@"$IMAGE" \
+            -F factory=@.pio/build/esp32dev/firmware.factory.bin \
             "${UPDATE_SERVER}/api/v1/products/${PRODUCT}/releases"

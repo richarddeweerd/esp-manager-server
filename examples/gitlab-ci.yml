@@ -18,14 +18,17 @@ publish-beta:
   rules:
     - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+/
   needs:
-    - job: build              # your build job, which keeps .pio/build/<env>/firmware.bin
-      artifacts: true
+    - job: build              # your build job, which keeps .pio/build/<env>/firmware.bin and
+      artifacts: true         # firmware.factory.bin (the whole flash, for installing on new devices)
   script:
     - VERSION="${CI_COMMIT_TAG#v}"
     - curl -fsSL -o sign-firmware.py
         "https://raw.githubusercontent.com/richarddeweerd/esp-manager/${ESPMANAGER_VERSION}/scripts/sign-firmware.py"
     - python3 sign-firmware.py sign --key "$SIGNING_KEY" --version "$VERSION" --channel beta
         --notes "Built from ${CI_COMMIT_SHORT_SHA}" --out beta.json .pio/build/esp32dev/firmware.bin
-    - curl --fail-with-body -H "Authorization: Bearer ${UPDATES_KEY}"
-        -F channel=beta -F manifest=@beta.json -F image=@.pio/build/esp32dev/firmware.bin
-        "${UPDATE_SERVER}/api/v1/products/${PRODUCT}/releases"
+    # Folded, since "Authorization: Bearer" would otherwise read as a YAML key.
+    - >-
+      curl --fail-with-body -H "Authorization: Bearer ${UPDATES_KEY}"
+      -F channel=beta -F manifest=@beta.json -F image=@.pio/build/esp32dev/firmware.bin
+      -F factory=@.pio/build/esp32dev/firmware.factory.bin
+      "${UPDATE_SERVER}/api/v1/products/${PRODUCT}/releases"
