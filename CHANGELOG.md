@@ -4,6 +4,10 @@ All notable changes to esp-manager-server are recorded here. The format follows 
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-11
+
+Installing a release on an empty device from the browser. The database moves to schema version 3 at start-up and 0.2.x refuses it afterwards, so take a `backup` before upgrading; settings don't change. A reverse proxy must allow uploads of twice `MAX_IMAGE_SIZE` plus 1 MiB.
+
 ### Added
 
 - Installing on an empty device from the browser (#12). A release can carry a factory image, the whole flash with the bootloader, partition table and the release's image (`firmware.factory.bin` from pioarduino), uploaded with it in the `factory` field of the upload API or the admin form, or later with the same Manifest. The server checks its layout and that its app is exactly the release's image (new codes `factory-invalid` and `factory-mismatch`), and keeps it with the image; devices are never sent it. A channel whose current release has one gets *Install on a device* on the product's page: in Chrome or Edge, it connects to a board over USB with esptool-js 0.7.1 (served by the server, the only admin page with scripts), checks the chip and flash size, erases and writes the flash, has the board verify it and resets it. Every attempt goes into the audit log as `flash-device`, with the chip and MAC address. Backups include factory images. The database moves to schema version 3 at start-up, so take a `backup` before upgrading; a 0.2.x server refuses it afterwards.
@@ -52,7 +56,8 @@ The first release: an Update Server for EspManager 0.7.0 and later.
 - `SQLITE_JOURNAL_MODE=delete` for volumes on NFS.
 - A Docker image, `ghcr.io/richarddeweerd/esp-manager-server`, for linux/amd64, running as a non-root user with its data in `/data`.
 
-[Unreleased]: https://github.com/richarddeweerd/esp-manager-server/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/richarddeweerd/esp-manager-server/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/richarddeweerd/esp-manager-server/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/richarddeweerd/esp-manager-server/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/richarddeweerd/esp-manager-server/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/richarddeweerd/esp-manager-server/releases/tag/v0.1.0
