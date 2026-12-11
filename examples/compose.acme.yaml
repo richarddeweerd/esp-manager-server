@@ -5,7 +5,7 @@
 #   docker compose -f compose.acme.yaml up -d
 services:
   esp-manager-server:
-    image: ghcr.io/richarddeweerd/esp-manager-server:0.2
+    image: ghcr.io/richarddeweerd/esp-manager-server:0.3
     restart: unless-stopped
     ports:
       - "80:80"    # certificate checks, and redirects to HTTPS
