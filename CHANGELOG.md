@@ -4,6 +4,8 @@ All notable changes to esp-manager-server are recorded here. The format follows 
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-11
+
 ### Changed
 
 - A product's page has tabs: *Channels* (each channel's current release, its checks and *Install on a device*, with the history folded away), *Upload*, *Access* (device token and API keys) and *Settings* (group, audit log). Its header shows the channel count, whether a device token is required and the number of API keys, and each form comes back to its own tab.
@@ -65,7 +67,8 @@ The first release: an Update Server for EspManager 0.7.0 and later.
 - `SQLITE_JOURNAL_MODE=delete` for volumes on NFS.
 - A Docker image, `ghcr.io/richarddeweerd/esp-manager-server`, for linux/amd64, running as a non-root user with its data in `/data`.
 
-[Unreleased]: https://github.com/richarddeweerd/esp-manager-server/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/richarddeweerd/esp-manager-server/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/richarddeweerd/esp-manager-server/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/richarddeweerd/esp-manager-server/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/richarddeweerd/esp-manager-server/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/richarddeweerd/esp-manager-server/compare/v0.1.0...v0.1.1
