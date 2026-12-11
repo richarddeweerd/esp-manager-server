@@ -24,6 +24,10 @@ func releaseIDs(t *testing.T, b *browser) map[string][]string {
 	page := b.get("/admin/products/thermostat").Body.String()
 	out := map[string][]string{}
 	for _, m := range releaseLink.FindAllStringSubmatch(page, -1) {
+		// A channel's current release is linked from its header and its history.
+		if ids := out[m[2]]; len(ids) > 0 && ids[len(ids)-1] == m[1] {
+			continue
+		}
 		out[m[2]] = append(out[m[2]], m[1])
 	}
 	return out
@@ -42,8 +46,9 @@ func TestCreatingAProduct(t *testing.T) {
 	expectPage(t, b.post("/admin/products", url.Values{"name": {"thermostat"}, "public_key": {key}}),
 		http.StatusConflict, "There&#39;s a product called thermostat already.")
 
-	expectRedirect(t, b.post("/admin/products", url.Values{"name": {"heater"}, "public_key": {key}}), "/admin/products/heater")
-	expectPage(t, b.get("/admin/products/heater"), 200, "Created heater.", `setServer("https://updates.example.com/heater/")`)
+	expectRedirect(t, b.post("/admin/products", url.Values{"name": {"heater"}, "public_key": {key}}), "/admin/products/heater?tab=upload")
+	expectPage(t, b.get("/admin/products/heater?tab=upload"), 200, "Created heater.", "Upload a release")
+	expectPage(t, b.get("/admin/products/heater?tab=access"), 200, `setServer("https://updates.example.com/heater/")`)
 	expectPage(t, b.get("/admin/products"), 200, `href="/admin/products/heater"`, `href="/admin/products/thermostat"`)
 	if auditCount(t, f.s, "create-product", localActor) != 1 {
 		t.Error("creating the product isn't in the audit log")
@@ -56,7 +61,7 @@ func TestProductGroups(t *testing.T) {
 	b.login()
 	// Without groups, the list has a single section and the product page points to it.
 	expectPage(t, b.get("/admin/products"), 200, "<h2>No group</h2>", "1 product ·")
-	expectPage(t, b.get("/admin/products/thermostat"), 200, "No groups yet")
+	expectPage(t, b.get("/admin/products/thermostat?tab=settings"), 200, "No groups yet")
 
 	expectPage(t, b.post("/admin/groups", url.Values{"name": {"  "}}), http.StatusBadRequest, "A group needs a name.")
 	expectRedirect(t, b.post("/admin/groups", url.Values{"name": {"Thermostats"}, "description": {"Every revision"}}),
@@ -73,12 +78,12 @@ func TestProductGroups(t *testing.T) {
 	// A new product can start in the group; an existing one moves on its page.
 	key := publicPEM(t, newKey(t))
 	expectRedirect(t, b.post("/admin/products", url.Values{"name": {"thermostat-r2"}, "public_key": {key}, "group": {gid}}),
-		"/admin/products/thermostat-r2")
+		"/admin/products/thermostat-r2?tab=upload")
 	b.get("/admin/products/thermostat")
 	expectPage(t, b.post("/admin/products/thermostat/group", url.Values{"group": {"x"}}), http.StatusBadRequest, "Pick a group")
 	expectPage(t, b.post("/admin/products/thermostat/group", url.Values{"group": {"999"}}), http.StatusBadRequest, "no longer exists")
-	expectRedirect(t, b.post("/admin/products/thermostat/group", url.Values{"group": {gid}}), "/admin/products/thermostat")
-	expectPage(t, b.get("/admin/products/thermostat"), 200, `value="`+gid+`" selected`)
+	expectRedirect(t, b.post("/admin/products/thermostat/group", url.Values{"group": {gid}}), "/admin/products/thermostat?tab=settings")
+	expectPage(t, b.get("/admin/products/thermostat?tab=settings"), 200, `value="`+gid+`" selected`)
 	page := b.get("/admin/products")
 	expectPage(t, page, 200, "2 products ·")
 	if strings.Contains(page.Body.String(), "<h2>No group</h2>") {
@@ -92,7 +97,7 @@ func TestProductGroups(t *testing.T) {
 	expectPage(t, b.post("/admin/groups/999/delete", nil), http.StatusNotFound)
 	for _, p := range []string{"thermostat", "thermostat-r2"} {
 		b.get("/admin/products/" + p)
-		expectRedirect(t, b.post("/admin/products/"+p+"/group", url.Values{"group": {""}}), "/admin/products/"+p)
+		expectRedirect(t, b.post("/admin/products/"+p+"/group", url.Values{"group": {""}}), "/admin/products/"+p+"?tab=settings")
 	}
 	expectRedirect(t, b.post("/admin/groups/"+gid+"/delete", nil), "/admin/products")
 	if groups, _ := store.Groups(context.Background(), f.s.db); len(groups) != 0 {
@@ -256,16 +261,16 @@ func TestDeviceTokenForm(t *testing.T) {
 
 	b.get("/admin/products/thermostat")
 	expectPage(t, b.post("/admin/products/thermostat/token", url.Values{"token": {"short"}}), http.StatusBadRequest, "at least 16")
-	expectRedirect(t, b.post("/admin/products/thermostat/token", url.Values{"token": {"a-long-device-token"}}), "/admin/products/thermostat")
+	expectRedirect(t, b.post("/admin/products/thermostat/token", url.Values{"token": {"a-long-device-token"}}), "/admin/products/thermostat?tab=access")
 	if device("") != 401 || device("a-long-device-token") != 200 {
 		t.Errorf("with a token: %d, %d", device(""), device("a-long-device-token"))
 	}
-	expectPage(t, b.get("/admin/products/thermostat"), 200, "Devices must send the new token", "Stop requiring a token")
+	expectPage(t, b.get("/admin/products/thermostat?tab=access"), 200, "Devices must send the new token", "Stop requiring a token")
 	if strings.Contains(b.get("/admin/products/thermostat").Body.String(), "a-long-device-token") {
 		t.Error("the page shows the token")
 	}
 	expectPage(t, b.post("/admin/products/thermostat/token", url.Values{"clear": {"1"}}), http.StatusBadRequest, "Tick the box")
-	expectRedirect(t, b.post("/admin/products/thermostat/token", url.Values{"clear": {"1"}, "confirm": {"1"}}), "/admin/products/thermostat")
+	expectRedirect(t, b.post("/admin/products/thermostat/token", url.Values{"clear": {"1"}, "confirm": {"1"}}), "/admin/products/thermostat?tab=access")
 	if device("") != 200 {
 		t.Errorf("without a token after clearing: %d", device(""))
 	}
@@ -307,9 +312,9 @@ func TestAPIKeyForm(t *testing.T) {
 	// Revoking through another product's page doesn't work.
 	store.CreateProduct(context.Background(), f.s.db, "heater", publicPEM(t, newKey(t)))
 	expectPage(t, b.post("/admin/products/heater/keys/"+id+"/revoke", nil), http.StatusNotFound)
-	expectRedirect(t, b.post("/admin/products/thermostat/keys/"+id+"/revoke", nil), "/admin/products/thermostat")
+	expectRedirect(t, b.post("/admin/products/thermostat/keys/"+id+"/revoke", nil), "/admin/products/thermostat?tab=access")
 	f.expect(f.post("thermostat", key, part{"channel", "stable"}), http.StatusUnauthorized, "unauthorized")
-	expectPage(t, b.get("/admin/products/thermostat"), 200, "Revoked the key "+id, "revoked")
+	expectPage(t, b.get("/admin/products/thermostat?tab=access"), 200, "Revoked the key "+id, "revoked")
 	if auditCount(t, f.s, "create-key", localActor) != 1 || auditCount(t, f.s, "revoke-key", localActor) != 1 {
 		t.Error("key changes aren't in the audit log")
 	}
@@ -327,5 +332,20 @@ func TestAdminSecretsStayOutOfTheLog(t *testing.T) {
 		if strings.Contains(out, secret) {
 			t.Errorf("the log holds a secret: %.20s…", secret)
 		}
+	}
+}
+
+func TestProductPageTabs(t *testing.T) {
+	_, b := newAdminFixture(t)
+	b.login()
+	for tab, want := range map[string]string{"": "Nothing uploaded yet", "nonsense": "Nothing uploaded yet",
+		"upload": "Upload a release", "access": "<h2>API keys</h2>", "settings": "<h2>Audit log</h2>"} {
+		page := b.get("/admin/products/thermostat?tab=" + tab)
+		expectPage(t, page, 200, want, `class="active" aria-current="page"`)
+	}
+	// One tab at a time: the channels tab doesn't show the other tabs' forms.
+	if page := b.get("/admin/products/thermostat").Body.String(); strings.Contains(page, `name="manifest"`) ||
+		strings.Contains(page, `name="token"`) {
+		t.Error("the channels tab shows another tab's forms")
 	}
 }

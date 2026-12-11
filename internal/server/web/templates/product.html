@@ -1,130 +1,162 @@
 {{define "title"}}{{.Data.Product.Name}}{{end}}
 {{define "content"}}
-{{$csrf := .Session.CSRF}}{{$p := .Data.Product.Name}}
-<h1>{{$p}}</h1>
-<p class="muted">Devices: <code>esp.updates().setServer("{{.Data.PublicURL}}/{{$p}}/");</code> · <a href="/admin/audit?product={{$p}}">Audit log</a></p>
+{{$csrf := .Session.CSRF}}{{$d := .Data}}{{$p := $d.Product.Name}}{{$base := printf "/admin/products/%s" $p}}
+<div class="page-head">
+  <div>
+    <p class="muted crumb"><a href="/admin/products">Products</a>{{with $d.GroupName}} / {{.}}{{end}}</p>
+    <h1>{{$p}}</h1>
+    <p class="chips">
+      <span class="chip">{{len $d.Channels}} channel{{if ne (len $d.Channels) 1}}s{{end}}</span>
+      {{if $d.Product.RequiresToken}}<span class="chip ok">Device token required</span>{{else}}<span class="chip warn">Open to any device</span>{{end}}
+      <span class="chip">{{$d.ActiveKeys}} API key{{if ne $d.ActiveKeys 1}}s{{end}}</span>
+    </p>
+  </div>
+  <a class="btn" href="{{$base}}?tab=upload">Upload release</a>
+</div>
 
-<div class="panel">
-<h2>Group</h2>
-{{if .Data.Groups}}
-<form method="post" action="/admin/products/{{$p}}/group">
-  <input type="hidden" name="csrf" value="{{$csrf}}">
-  {{$g := .Data.Product.GroupID}}
-  <div class="field"><label for="group">{{$p}} is in</label>
-    <select id="group" name="group"><option value=""{{if eq $g 0}} selected{{end}}>No group</option>
-    {{range .Data.Groups}}<option value="{{.ID}}"{{if eq .ID $g}} selected{{end}}>{{.Name}}</option>{{end}}
-    </select></div>
-  <button class="btn">Save</button>
-</form>
+<nav class="tabs" aria-label="{{$p}}">
+  <a href="{{$base}}"{{if eq $d.Tab "channels"}} class="active" aria-current="page"{{end}}>Channels</a>
+  <a href="{{$base}}?tab=upload"{{if eq $d.Tab "upload"}} class="active" aria-current="page"{{end}}>Upload</a>
+  <a href="{{$base}}?tab=access"{{if eq $d.Tab "access"}} class="active" aria-current="page"{{end}}>Access</a>
+  <a href="{{$base}}?tab=settings"{{if eq $d.Tab "settings"}} class="active" aria-current="page"{{end}}>Settings</a>
+</nav>
+
+{{if eq $d.Tab "channels"}}
+{{range $d.Channels}}{{$c := .}}
+<section class="panel channel">
+  <div class="channel-head">
+    <h2>{{.Name}}</h2>
+    {{with .Current}}<a class="version" href="{{$base}}/releases/{{.ID}}">{{.Version}}</a>{{else}}<span class="muted">serves nothing</span>{{end}}
+    <span class="muted">since {{date .ChangedAt}}</span>
+    <span class="muted grow" title="Manifest fetches: devices checking for updates, per UTC day">{{with index $d.Fetches .Name}}{{.Today}} checks today · {{.Week}} this week · {{.Month}} in 30 days{{else}}no checks yet{{end}}</span>
+    {{with .Current}}{{if .FactoryChip}}<a class="btn secondary" href="{{$base}}/install/{{$c.Name}}" title="An empty {{.FactoryChip}} over USB, from Chrome or Edge">Install on a device</a>{{end}}{{end}}
+  </div>
+  <details>
+    <summary>History · {{len .History}} release{{if ne (len .History) 1}}s{{end}}</summary>
+    <table>
+      <thead><tr><th>Version</th><th>Uploaded</th><th>Image</th><th class="num" title="Today / 30 days; releases that share an image share its downloads">Downloads</th></tr></thead>
+      <tbody>{{range .History}}
+      <tr>
+        <td><a href="{{$base}}/releases/{{.ID}}">{{.Version}}</a>
+          {{if .Current}} <span class="tag current">current</span>{{end}}
+          {{if .DowngradeFrom}} <span class="tag warn">downgrade</span>{{end}}
+          {{if .FactoryChip}} <span class="tag" title="Has a factory image for an {{.FactoryChip}}">factory</span>{{end}}</td>
+        <td>{{datetime .UploadedAt}} <span class="muted">· {{.UploadedBy}}</span></td>
+        <td class="mono" title="{{.SHA256}}">{{short .SHA256}} · {{bytes .Size}}</td>
+        <td class="num">{{with index $d.Downloads .SHA256}}{{.Today}} / {{.Month}}{{else}}<span class="muted">0 / 0</span>{{end}}</td>
+      </tr>{{end}}
+      </tbody>
+    </table>
+  </details>
+</section>
 {{else}}
-<p class="muted">No groups yet. Create them on the <a href="/admin/products">product list</a>.</p>
+<p class="muted">Nothing uploaded yet. A channel starts with its first release: <a href="{{$base}}?tab=upload">upload one</a>.</p>
 {{end}}
-</div>
+<p class="muted small">Checks are Manifest fetches, per UTC day, with no addresses kept.</p>
 
-<div class="panel">
-<h2>Channels</h2>
-<p class="muted">Counts are per UTC day, with no addresses kept: a device checking for updates fetches the Manifest; a download is an image sent whole. Releases that share an image share its downloads.</p>
-{{$downloads := .Data.Downloads}}
-{{range .Data.Channels}}
-<h3>{{.Name}} <span class="muted">· serves {{if .Current}}{{.Current.Version}}{{else}}nothing{{end}} since {{datetime .ChangedAt}}</span></h3>
-{{with index $.Data.Fetches .Name}}<p class="muted">Manifest fetches: {{.Today}} today · {{.Week}} in 7 days · {{.Month}} in 30 days</p>{{end}}
-{{if and .Current .Current.FactoryChip}}<p><a class="btn secondary" href="/admin/products/{{$p}}/install/{{.Name}}">Install {{.Current.Version}} on a device</a> <span class="muted">· an empty {{.Current.FactoryChip}} over USB, from Chrome or Edge</span></p>{{end}}
-<table>
-<thead><tr><th>Version</th><th>Uploaded</th><th>By</th><th>Image</th><th class="num" title="Today / 30 days">Downloads</th><th></th></tr></thead>
-<tbody>
-{{range .History}}
-<tr>
-  <td><a href="/admin/products/{{$p}}/releases/{{.ID}}">{{.Version}}</a>
-    {{if .Current}} <span class="tag current">current</span>{{end}}
-    {{if .DowngradeFrom}} <span class="tag warn">downgrade</span>{{end}}
-    {{if .FactoryChip}} <span class="tag" title="Has a factory image for an {{.FactoryChip}}">factory</span>{{end}}</td>
-  <td>{{datetime .UploadedAt}}</td>
-  <td>{{.UploadedBy}}</td>
-  <td class="mono" title="{{.SHA256}}">{{short .SHA256}} · {{bytes .Size}}</td>
-  <td class="num">{{with index $downloads .SHA256}}{{.Today}} / {{.Month}}{{else}}<span class="muted">0 / 0</span>{{end}}</td>
-  <td><a href="/admin/products/{{$p}}/releases/{{.ID}}">Details</a></td>
-</tr>
-{{end}}
-</tbody>
-</table>
-{{else}}
-<p class="muted">Nothing uploaded yet. A channel starts with its first release.</p>
-{{end}}
-</div>
+{{else if eq $d.Tab "upload"}}
+<section class="panel narrow-panel">
+  <h2>Upload a release</h2>
+  <p class="muted">The Manifest and image that <code>sign-firmware.py sign --channel &lt;channel&gt;</code> wrote, checked like an upload from CI: the signature must verify for the channel with this product's Public Key, and the version must be newer than the channel's current release unless the Manifest is a signed downgrade.</p>
+  <form method="post" action="{{$base}}/releases" enctype="multipart/form-data">
+    <input type="hidden" name="csrf" value="{{$csrf}}">
+    <div class="field"><label for="channel">Channel</label>
+      <input type="text" id="channel" name="channel" value="{{$d.Channel}}" list="channel-names" required maxlength="32" pattern="[A-Za-z0-9_\-]{1,32}" placeholder="stable">
+      <datalist id="channel-names">{{range $d.Channels}}<option value="{{.Name}}">{{end}}</datalist></div>
+    <div class="field"><label for="manifest">Manifest (.json)</label>
+      <input type="file" id="manifest" name="manifest" accept=".json,application/json" required></div>
+    <div class="field"><label for="image">Image (.bin)</label>
+      <input type="file" id="image" name="image" accept=".bin,application/octet-stream">
+      <small>Leave it out to promote an image this product already has, such as beta's to stable (sign the Manifest for the new channel). At most {{bytes $d.MaxImageSize}}.</small></div>
+    <div class="field"><label for="factory">Factory image (optional)</label>
+      <input type="file" id="factory" name="factory" accept=".bin,application/octet-stream">
+      <small>The whole flash for an empty device from the same build, <code>.pio/build/&lt;env&gt;/firmware.factory.bin</code>, for installing it on new devices. Sent with the Manifest a channel serves already, it's added to that release.</small></div>
+    <button class="btn">Upload</button>
+  </form>
+</section>
 
-<div class="panel">
-<h2>Upload a release</h2>
-<p class="muted">The Manifest and image that <code>sign-firmware.py sign --channel &lt;channel&gt;</code> wrote. The same checks as the upload API: the signature must verify for the channel with this product's Public Key, and the version must be newer than the channel's current release, unless the Manifest is a signed downgrade.</p>
-<form method="post" action="/admin/products/{{$p}}/releases" enctype="multipart/form-data">
-  <input type="hidden" name="csrf" value="{{$csrf}}">
-  <div class="field"><label for="channel">Channel</label>
-    <input type="text" id="channel" name="channel" value="{{.Data.Channel}}" required maxlength="32" pattern="[A-Za-z0-9_\-]{1,32}" placeholder="stable"></div>
-  <div class="field"><label for="manifest">Manifest (.json)</label>
-    <input type="file" id="manifest" name="manifest" accept=".json,application/json" required></div>
-  <div class="field"><label for="image">Image (.bin)</label>
-    <input type="file" id="image" name="image" accept=".bin,application/octet-stream">
-    <small>Leave it out to promote an image this product already has, such as beta's to stable (sign the Manifest for the new channel). At most {{bytes .Data.MaxImageSize}}.</small></div>
-  <div class="field"><label for="factory">Factory image (.factory.bin, optional)</label>
-    <input type="file" id="factory" name="factory" accept=".bin,application/octet-stream">
-    <small>The whole flash for an empty device, from the same build: pioarduino writes it as <code>.pio/build/&lt;env&gt;/firmware.factory.bin</code>. It's checked to hold exactly this image, and lets you install the release on new devices from this site. Uploading it with a release a channel serves already adds it.</small></div>
-  <button class="btn">Upload</button>
-</form>
-</div>
-
-<div class="panel">
-<h2>Device token</h2>
-{{if .Data.Product.RequiresToken}}
-<p>Devices must send a token: <code>esp.updates().addHeader("Authorization", "Bearer &lt;token&gt;");</code></p>
-{{else}}
-<p class="muted">Any device can fetch this product's Manifests and images.</p>
-{{end}}
-<form method="post" action="/admin/products/{{$p}}/token">
-  <input type="hidden" name="csrf" value="{{$csrf}}">
-  <div class="field"><label for="token">{{if .Data.Product.RequiresToken}}New token{{else}}Token{{end}}</label>
-    <input type="password" id="token" name="token" minlength="16" required autocomplete="off">
-    <small>At least 16 characters. Only its SHA-256 is kept; devices without it get 401.</small></div>
-  <button class="btn secondary">{{if .Data.Product.RequiresToken}}Change token{{else}}Require this token{{end}}</button>
-</form>
-{{if .Data.Product.RequiresToken}}
-<form method="post" action="/admin/products/{{$p}}/token">
-  <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="clear" value="1">
-  <label class="check"><input type="checkbox" name="confirm" value="1" required> Let any device fetch this product's firmware</label>
-  <button class="btn secondary">Stop requiring a token</button>
-</form>
-{{end}}
-</div>
-
-<div class="panel">
-<h2>API keys</h2>
-<p class="muted">For uploads from CI: <code>POST {{.Data.PublicURL}}/api/v1/products/{{$p}}/releases</code> with <code>Authorization: Bearer &lt;key&gt;</code>.</p>
-{{if .Data.Keys}}
-<table>
-<thead><tr><th>Name</th><th>Channels</th><th>Created</th><th>Last used</th><th></th></tr></thead>
-<tbody>
-{{range .Data.Keys}}
-<tr>
-  <td>{{.Name}} <span class="mono muted">{{.ID}}</span></td>
-  <td>{{if .Channels}}{{join .Channels ", "}}{{else}}<span class="muted">all</span>{{end}}</td>
-  <td>{{date .CreatedAt}} <span class="muted">by {{.CreatedBy}}</span></td>
-  <td>{{if .LastUsedAt}}{{datetime (deref .LastUsedAt)}}{{else}}<span class="muted">never</span>{{end}}</td>
-  <td>{{if .RevokedAt}}<span class="tag">revoked {{date (deref .RevokedAt)}}</span>{{else}}
-    <form class="inline" method="post" action="/admin/products/{{$p}}/keys/{{.ID}}/revoke">
+{{else if eq $d.Tab "access"}}
+<section class="panel">
+  <h2>Devices</h2>
+  <p>Devices use <code>esp.updates().setServer("{{$d.PublicURL}}/{{$p}}/");</code></p>
+  {{if $d.Product.RequiresToken}}
+  <p>They must send the device token: <code>esp.updates().addHeader("Authorization", "Bearer &lt;token&gt;");</code></p>
+  {{else}}
+  <p class="muted">Any device can fetch this product's Manifests and images.</p>
+  {{end}}
+  <details>
+    <summary>{{if $d.Product.RequiresToken}}Change or remove the token{{else}}Require a device token{{end}}</summary>
+    <form method="post" action="{{$base}}/token">
       <input type="hidden" name="csrf" value="{{$csrf}}">
-      <button class="btn link">Revoke</button></form>{{end}}</td>
-</tr>
+      <div class="field"><label for="token">{{if $d.Product.RequiresToken}}New token{{else}}Token{{end}}</label>
+        <input type="password" id="token" name="token" minlength="16" required autocomplete="off">
+        <small>At least 16 characters. Only its SHA-256 is kept; devices without it get 401.</small></div>
+      <button class="btn secondary">{{if $d.Product.RequiresToken}}Change token{{else}}Require this token{{end}}</button>
+    </form>
+    {{if $d.Product.RequiresToken}}
+    <form method="post" action="{{$base}}/token">
+      <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="clear" value="1">
+      <label class="check"><input type="checkbox" name="confirm" value="1" required> Let any device fetch this product's firmware</label>
+      <button class="btn secondary">Stop requiring a token</button>
+    </form>
+    {{end}}
+  </details>
+</section>
+
+<section class="panel">
+  <h2>API keys</h2>
+  <p class="muted">For uploads from CI: <code>POST {{$d.PublicURL}}/api/v1/products/{{$p}}/releases</code> with <code>Authorization: Bearer &lt;key&gt;</code>.</p>
+  {{if $d.Keys}}
+  <table>
+    <thead><tr><th>Name</th><th>Channels</th><th>Created</th><th>Last used</th><th></th></tr></thead>
+    <tbody>{{range $d.Keys}}
+    <tr>
+      <td>{{.Name}} <span class="mono muted">{{.ID}}</span></td>
+      <td>{{if .Channels}}{{join .Channels ", "}}{{else}}<span class="muted">all</span>{{end}}</td>
+      <td>{{date .CreatedAt}} <span class="muted">by {{.CreatedBy}}</span></td>
+      <td>{{if .LastUsedAt}}{{datetime (deref .LastUsedAt)}}{{else}}<span class="muted">never</span>{{end}}</td>
+      <td>{{if .RevokedAt}}<span class="tag">revoked {{date (deref .RevokedAt)}}</span>{{else}}
+        <form class="inline" method="post" action="{{$base}}/keys/{{.ID}}/revoke">
+          <input type="hidden" name="csrf" value="{{$csrf}}">
+          <button class="btn link">Revoke</button></form>{{end}}</td>
+    </tr>{{end}}
+    </tbody>
+  </table>
+  {{end}}
+  <details{{if not $d.Keys}} open{{end}}>
+    <summary>New key</summary>
+    <form method="post" action="{{$base}}/keys">
+      <input type="hidden" name="csrf" value="{{$csrf}}">
+      <div class="field"><label for="key_name">Name</label>
+        <input type="text" id="key_name" name="name" required maxlength="64" placeholder="GitLab CI"></div>
+      <div class="field"><label for="key_channels">Channels</label>
+        <input type="text" id="key_channels" name="channels" placeholder="beta, stable">
+        <small>The channels the key may upload to, separated by commas. Empty for all.</small></div>
+      <button class="btn secondary">Create key</button>
+    </form>
+  </details>
+</section>
+
+{{else}}
+<section class="panel">
+  <h2>Group</h2>
+  {{if $d.Groups}}
+  <form method="post" action="{{$base}}/group">
+    <input type="hidden" name="csrf" value="{{$csrf}}">
+    {{$g := $d.Product.GroupID}}
+    <div class="field"><label for="group">{{$p}} is in</label>
+      <select id="group" name="group"><option value=""{{if eq $g 0}} selected{{end}}>No group</option>
+      {{range $d.Groups}}<option value="{{.ID}}"{{if eq .ID $g}} selected{{end}}>{{.Name}}</option>{{end}}
+      </select></div>
+    <button class="btn">Save</button>
+  </form>
+  {{else}}
+  <p class="muted">No groups yet. Create them on the <a href="/admin/products">product list</a>.</p>
+  {{end}}
+</section>
+<section class="panel">
+  <h2>Audit log</h2>
+  <p><a href="/admin/audit?product={{$p}}">Everything done to {{$p}}</a>: uploads, <em>Make current</em>, deletes, token and key changes, devices installed.</p>
+</section>
 {{end}}
-</tbody>
-</table>
-{{end}}
-<h3>New key</h3>
-<form method="post" action="/admin/products/{{$p}}/keys">
-  <input type="hidden" name="csrf" value="{{$csrf}}">
-  <div class="field"><label for="key_name">Name</label>
-    <input type="text" id="key_name" name="name" required maxlength="64" placeholder="GitLab CI"></div>
-  <div class="field"><label for="key_channels">Channels</label>
-    <input type="text" id="key_channels" name="channels" placeholder="beta, stable">
-    <small>The channels the key may upload to, separated by commas. Empty for all.</small></div>
-  <button class="btn secondary">Create key</button>
-</form>
-</div>
 {{end}}

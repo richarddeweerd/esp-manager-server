@@ -125,12 +125,12 @@ func (s *Server) setGroup(w http.ResponseWriter, r *http.Request) {
 	sess := s.session(r)
 	id, ok := groupID(r.PostForm.Get("group"))
 	if !ok {
-		s.showProduct(w, r, p, http.StatusBadRequest, "Pick a group from the list.", "")
+		s.showProduct(w, r, p, http.StatusBadRequest, "Pick a group from the list.", "", "settings")
 		return
 	}
 	err := store.SetProductGroup(r.Context(), s.db, p, id, sess.User.Actor())
 	if errors.Is(err, store.ErrNotFound) {
-		s.showProduct(w, r, p, http.StatusBadRequest, "That group no longer exists.", "")
+		s.showProduct(w, r, p, http.StatusBadRequest, "That group no longer exists.", "", "settings")
 		return
 	}
 	if err != nil {
@@ -138,8 +138,8 @@ func (s *Server) setGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if id == 0 {
-		redirect(w, r, "/admin/products/"+p.Name, p.Name+" is in no group now.")
+		redirect(w, r, "/admin/products/"+p.Name+"?tab=settings", p.Name+" is in no group now.")
 		return
 	}
-	redirect(w, r, "/admin/products/"+p.Name, "Moved "+p.Name+" to its group.")
+	redirect(w, r, "/admin/products/"+p.Name+"?tab=settings", "Moved "+p.Name+" to its group.")
 }

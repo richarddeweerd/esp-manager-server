@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -102,7 +103,7 @@ func (s *Server) createProduct(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.log.Info("product created", "product", p.Name, "by", sess.User.Actor())
-	redirect(w, r, "/admin/products/"+p.Name, "Created "+p.Name+". Upload its first release below.")
+	redirect(w, r, "/admin/products/"+p.Name+"?tab=upload", "Created "+p.Name+". Upload its first release.")
 }
 
 // adminProduct returns the product the path names, or answers 404 with a page.
@@ -119,8 +120,16 @@ func (s *Server) adminProduct(w http.ResponseWriter, r *http.Request) *store.Pro
 	return p
 }
 
+// productTabs are the product page's tabs; the first is the default.
+var productTabs = []string{"channels", "upload", "access", "settings"}
+
 type productData struct {
-	Product      *store.Product
+	// Tab is the tab shown: one of productTabs.
+	Tab     string
+	Product *store.Product
+	// GroupName is the product's group, "" for none; ActiveKeys counts keys not revoked.
+	GroupName    string
+	ActiveKeys   int
 	Groups       []store.Group
 	Channels     []*store.Channel
 	Keys         []store.APIKeyInfo
@@ -133,11 +142,16 @@ type productData struct {
 
 func (s *Server) productPage(w http.ResponseWriter, r *http.Request) {
 	if p := s.adminProduct(w, r); p != nil {
-		s.showProduct(w, r, p, http.StatusOK, "", "")
+		tab := r.URL.Query().Get("tab")
+		if !slices.Contains(productTabs, tab) {
+			tab = productTabs[0]
+		}
+		s.showProduct(w, r, p, http.StatusOK, "", "", tab)
 	}
 }
 
-func (s *Server) showProduct(w http.ResponseWriter, r *http.Request, p *store.Product, status int, problem, channel string) {
+// showProduct shows the product page on tab, with a problem from a form on it when not empty.
+func (s *Server) showProduct(w http.ResponseWriter, r *http.Request, p *store.Product, status int, problem, channel, tab string) {
 	sess := s.session(r)
 	channels, err := store.Channels(r.Context(), s.db, p.ID)
 	if err != nil {
@@ -165,9 +179,19 @@ func (s *Server) showProduct(w http.ResponseWriter, r *http.Request, p *store.Pr
 		s.pageError(w, r, sess, err)
 		return
 	}
-	s.render(w, status, "product", view{Title: p.Name, Session: sess, Error: problem, Message: flash(w, r),
-		Data: productData{Product: p, Groups: groups, Channels: channels, Keys: keys, PublicURL: s.cfg.PublicURL.String(),
-			Channel: channel, MaxImageSize: s.cfg.MaxImageSize, Fetches: fetches, Downloads: downloads}})
+	d := productData{Tab: tab, Product: p, Groups: groups, Channels: channels, Keys: keys, PublicURL: s.cfg.PublicURL.String(),
+		Channel: channel, MaxImageSize: s.cfg.MaxImageSize, Fetches: fetches, Downloads: downloads}
+	for _, g := range groups {
+		if g.ID == p.GroupID {
+			d.GroupName = g.Name
+		}
+	}
+	for _, k := range keys {
+		if k.RevokedAt == nil {
+			d.ActiveKeys++
+		}
+	}
+	s.render(w, status, "product", view{Title: p.Name, Session: sess, Error: problem, Message: flash(w, r), Data: d})
 }
 
 func (s *Server) setToken(w http.ResponseWriter, r *http.Request) {
@@ -180,12 +204,12 @@ func (s *Server) setToken(w http.ResponseWriter, r *http.Request) {
 	if r.PostForm.Get("clear") != "1" {
 		token = strings.TrimSpace(r.PostForm.Get("token"))
 		if len(token) < 16 {
-			s.showProduct(w, r, p, http.StatusBadRequest, "A device token must be at least 16 characters.", "")
+			s.showProduct(w, r, p, http.StatusBadRequest, "A device token must be at least 16 characters.", "", "access")
 			return
 		}
 		message = "Devices must send the new token from now on."
 	} else if r.PostForm.Get("confirm") != "1" {
-		s.showProduct(w, r, p, http.StatusBadRequest, "Tick the box to stop requiring a token.", "")
+		s.showProduct(w, r, p, http.StatusBadRequest, "Tick the box to stop requiring a token.", "", "access")
 		return
 	}
 	if err := store.SetDeviceToken(r.Context(), s.db, p.ID, token); err != nil {
@@ -197,7 +221,7 @@ func (s *Server) setToken(w http.ResponseWriter, r *http.Request) {
 		s.pageError(w, r, sess, err)
 		return
 	}
-	redirect(w, r, "/admin/products/"+p.Name, message)
+	redirect(w, r, "/admin/products/"+p.Name+"?tab=access", message)
 }
 
 // adminUpload is the upload form: the API's checks, with the session's CSRF token instead of
@@ -234,7 +258,7 @@ func (s *Server) adminUpload(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.As(err, &ae):
 		s.log.Info("upload refused", "product", p.Name, "error", ae.Code, "message", ae.Message, "by", sess.User.Actor())
-		s.showProduct(w, r, p, ae.status, "The upload was refused ("+ae.Code+"): "+ae.Message, channel)
+		s.showProduct(w, r, p, ae.status, "The upload was refused ("+ae.Code+"): "+ae.Message, channel, "upload")
 	case err != nil:
 		s.pageError(w, r, sess, err)
 	case res.Unchanged && res.Factory != nil:
@@ -398,7 +422,7 @@ func (s *Server) createKey(w http.ResponseWriter, r *http.Request) {
 	key, _, err := store.CreateAPIKey(r.Context(), s.db, p, name, channels, sess.User.Actor())
 	if err != nil {
 		// CreateAPIKey only refuses a bad name or channel, in words for people.
-		s.showProduct(w, r, p, http.StatusBadRequest, err.Error(), "")
+		s.showProduct(w, r, p, http.StatusBadRequest, err.Error(), "", "access")
 		return
 	}
 	s.log.Info("API key created", "product", p.Name, "name", name, "by", sess.User.Actor())
@@ -423,7 +447,7 @@ func (s *Server) revokeKey(w http.ResponseWriter, r *http.Request) {
 		err = store.RevokeAPIKey(r.Context(), s.db, id, sess.User.Actor())
 	}
 	if errors.Is(err, store.ErrNotFound) {
-		redirect(w, r, "/admin/products/"+p.Name, "That key was revoked already.")
+		redirect(w, r, "/admin/products/"+p.Name+"?tab=access", "That key was revoked already.")
 		return
 	}
 	if err != nil {
@@ -431,7 +455,7 @@ func (s *Server) revokeKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.log.Info("API key revoked", "product", p.Name, "key", id, "by", sess.User.Actor())
-	redirect(w, r, "/admin/products/"+p.Name, "Revoked the key "+id+". Uploads with it are refused from now on.")
+	redirect(w, r, "/admin/products/"+p.Name+"?tab=access", "Revoked the key "+id+". Uploads with it are refused from now on.")
 }
 
 // auditPageSize is how many audit entries one page shows.

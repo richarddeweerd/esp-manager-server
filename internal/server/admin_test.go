@@ -341,10 +341,10 @@ func TestFormsNeedTheCSRFTokenAndThisSite(t *testing.T) {
 	}
 	// The browser's own page: Origin is PUBLIC_URL.
 	b.header = http.Header{"Origin": {"https://updates.example.com"}, "Sec-Fetch-Site": {"same-origin"}}
-	expectRedirect(t, b.post("/admin/products", url.Values{"name": {"heater"}, "public_key": {key}}), "/admin/products/heater")
+	expectRedirect(t, b.post("/admin/products", url.Values{"name": {"heater"}, "public_key": {key}}), "/admin/products/heater?tab=upload")
 	// A browser that hides the origin sends "null", with Sec-Fetch-Site saying it's this site.
 	b.header = http.Header{"Origin": {"null"}, "Sec-Fetch-Site": {"same-origin"}}
-	expectRedirect(t, b.post("/admin/products", url.Values{"name": {"boiler"}, "public_key": {key}}), "/admin/products/boiler")
+	expectRedirect(t, b.post("/admin/products", url.Values{"name": {"boiler"}, "public_key": {key}}), "/admin/products/boiler?tab=upload")
 
 	// The upload form is multipart: its token is checked as well, before anything is published.
 	r := newRelease("1.0.0", "image one")

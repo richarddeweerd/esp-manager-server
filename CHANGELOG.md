@@ -6,6 +6,7 @@ All notable changes to esp-manager-server are recorded here. The format follows 
 
 ### Changed
 
+- A product's page has tabs: *Channels* (each channel's current release, its checks and *Install on a device*, with the history folded away), *Upload*, *Access* (device token and API keys) and *Settings* (group, audit log). Its header shows the channel count, whether a device token is required and the number of API keys, and each form comes back to its own tab.
 - The GitLab and GitHub CI examples send `firmware.factory.bin` with each release, so it can be installed on new devices from the admin interface.
 
 ### Fixed
