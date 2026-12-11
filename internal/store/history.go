@@ -66,6 +66,8 @@ type Release struct {
 	// Manifest.
 	Notes         string
 	DowngradeFrom string
+	// FactoryChip is the chip of the factory image stored with the release's image, "" for none.
+	FactoryChip string
 }
 
 // Channel is a channel's current release and history, newest upload first.
@@ -77,12 +79,13 @@ type Channel struct {
 }
 
 const releaseColumns = `r.id, r.channel, r.version, r.sha256, i.size, r.manifest, r.uploaded_by, r.uploaded_at,
-	EXISTS (SELECT 1 FROM channels c WHERE c.current_release_id = r.id)`
+	EXISTS (SELECT 1 FROM channels c WHERE c.current_release_id = r.id),
+	coalesce((SELECT f.chip FROM factory_images f WHERE f.product_id = r.product_id AND f.app_sha256 = r.sha256), '')`
 
 func scanRelease(scan func(...any) error) (*Release, error) {
 	r := &Release{}
 	var at int64
-	if err := scan(&r.ID, &r.Channel, &r.Version, &r.SHA256, &r.Size, &r.Manifest, &r.UploadedBy, &at, &r.Current); err != nil {
+	if err := scan(&r.ID, &r.Channel, &r.Version, &r.SHA256, &r.Size, &r.Manifest, &r.UploadedBy, &at, &r.Current, &r.FactoryChip); err != nil {
 		return nil, err
 	}
 	r.UploadedAt = time.Unix(at, 0)
@@ -151,6 +154,18 @@ func ReleaseByID(ctx context.Context, db *sql.DB, productID, id int64) (*Release
 	return r, err
 }
 
+// ServedRelease returns the release a channel of the product serves, or ErrNotFound.
+func ServedRelease(ctx context.Context, db *sql.DB, productID int64, channel string) (*Release, error) {
+	r, err := scanRelease(db.QueryRowContext(ctx, `SELECT `+releaseColumns+`
+		FROM channels c JOIN releases r ON r.id = c.current_release_id
+		JOIN images i ON i.product_id = r.product_id AND i.sha256 = r.sha256
+		WHERE c.product_id = ? AND c.name = ?`, productID, channel).Scan)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return r, err
+}
+
 // MakeCurrent makes a release from a channel's history that channel's current release again,
 // and returns the version it replaced. It doesn't check versions: going back is the point.
 func MakeCurrent(ctx context.Context, db *sql.DB, product *Product, id int64, actor string) (string, error) {
@@ -184,8 +199,8 @@ func MakeCurrent(ctx context.Context, db *sql.DB, product *Product, id int64, ac
 }
 
 // DeleteRelease removes a release that no channel serves (ErrCurrent otherwise). When no other
-// release uses its image any more, the image goes too: removeImage is called with its SHA-256
-// after the database no longer refers to it.
+// release uses its image any more, the image goes too, with its factory image: removeImage is
+// called with the SHA-256 of each file after the database no longer refers to them.
 func DeleteRelease(ctx context.Context, db *sql.DB, product *Product, id int64, actor string,
 	removeImage func(sha string) error) error {
 	tx, err := db.BeginTx(ctx, nil)
@@ -214,7 +229,17 @@ func DeleteRelease(ctx context.Context, db *sql.DB, product *Product, id int64, 
 		return err
 	}
 	imageGone := users == 0
+	var factorySHA string
 	if imageGone {
+		err := tx.QueryRowContext(ctx, `SELECT sha256 FROM factory_images WHERE product_id = ? AND app_sha256 = ?`,
+			product.ID, r.SHA256).Scan(&factorySHA)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM factory_images WHERE product_id = ? AND app_sha256 = ?`,
+			product.ID, r.SHA256); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM images WHERE product_id = ? AND sha256 = ?`, product.ID, r.SHA256); err != nil {
 			return err
 		}
@@ -227,10 +252,15 @@ func DeleteRelease(ctx context.Context, db *sql.DB, product *Product, id int64, 
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	if imageGone {
-		return removeImage(r.SHA256)
+	if !imageGone {
+		return nil
 	}
-	return nil
+	if factorySHA != "" {
+		if err := removeImage(factorySHA); err != nil {
+			return err
+		}
+	}
+	return removeImage(r.SHA256)
 }
 
 // APIKeyInfo is an API key as the key list shows it; the secret is never kept.

@@ -33,6 +33,7 @@ func (s *Server) adminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /admin/products/{product}/keys/{id}/revoke", s.checkedForm(s.revokeKey))
 	mux.HandleFunc("GET /admin/audit", s.loggedIn(s.auditPage))
 	s.groupRoutes(mux)
+	s.installRoutes(mux)
 }
 
 type productsData struct {
@@ -236,6 +237,10 @@ func (s *Server) adminUpload(w http.ResponseWriter, r *http.Request) {
 		s.showProduct(w, r, p, ae.status, "The upload was refused ("+ae.Code+"): "+ae.Message, channel)
 	case err != nil:
 		s.pageError(w, r, sess, err)
+	case res.Unchanged && res.Factory != nil:
+		s.log.Info("factory image added", "product", p.Name, "channel", res.Channel, "version", res.Version,
+			"chip", res.Factory.Chip, "by", sess.User.Actor())
+		redirect(w, r, "/admin/products/"+p.Name, fmt.Sprintf("Added the factory image to %s on %s.", res.Version, res.Channel))
 	case res.Unchanged:
 		redirect(w, r, "/admin/products/"+p.Name, res.Channel+" serves this Manifest already; nothing changed.")
 	default:
@@ -271,6 +276,8 @@ type releaseData struct {
 	Older bool
 	// LastUse is set when no other release uses the release's image.
 	LastUse bool
+	// Factory is the factory image stored with the release's image, or nil.
+	Factory *store.FactoryImage
 }
 
 func (s *Server) releasePage(w http.ResponseWriter, r *http.Request) {
@@ -300,6 +307,12 @@ func (s *Server) releasePage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d.LastUse = users == 1
+	if rel.FactoryChip != "" {
+		if d.Factory, err = store.FactoryImageFor(r.Context(), s.db, p.ID, rel.SHA256); err != nil {
+			s.pageError(w, r, sess, err)
+			return
+		}
+	}
 	s.render(w, http.StatusOK, "release", view{Title: rel.Version, Session: sess, Message: flash(w, r), Data: d})
 }
 

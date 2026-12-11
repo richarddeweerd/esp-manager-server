@@ -107,7 +107,7 @@ func TestServeStartsOnAnEmptyVolume(t *testing.T) {
 		t.Fatal("serve didn't stop")
 	}
 	out := stdout.String()
-	for _, want := range []string{`"msg":"starting"`, `"schema_version":2`, `"local_login":true`,
+	for _, want := range []string{`"msg":"starting"`, `"schema_version":3`, `"local_login":true`,
 		`"oidc_login":false`, `"msg":"stopped"`} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the log lacks %s:\n%s", want, out)

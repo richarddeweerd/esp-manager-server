@@ -106,3 +106,7 @@ details.group > summary h2 { display: inline; margin: 0; }
 details.group[open] > summary { margin-bottom: 8px; }
 details.edit { margin-top: 12px; font-size: 14px; }
 details.edit > summary { cursor: pointer; color: var(--accent); }
+
+#install progress { display: block; width: 100%; margin: 12px 0; }
+#install-status { min-height: 1.45em; }
+#install-log { max-height: 240px; overflow: auto; }

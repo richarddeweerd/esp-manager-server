@@ -1,8 +1,8 @@
 // Package backup writes the server's data to one .tar.gz while it runs, and restores it into an
 // empty data folder.
 //
-// A backup holds server.db, a consistent snapshot taken with VACUUM INTO, and the images that
-// snapshot refers to, at images/<product>/<sha256>.bin. Images never change once stored, so
+// A backup holds server.db, a consistent snapshot taken with VACUUM INTO, and the images and
+// factory images that snapshot refers to, at images/<product>/<sha256>.bin. Images never change once stored, so
 // copying them while the server runs is safe; one deleted during the copy is a failure, and
 // running the backup again fixes it.
 package backup
@@ -102,7 +102,8 @@ func imagesIn(ctx context.Context, file string) ([]string, int, error) {
 		return nil, 0, err
 	}
 	rows, err := db.QueryContext(ctx, `SELECT p.name, i.sha256 FROM images i JOIN products p ON p.id = i.product_id
-		ORDER BY p.name, i.sha256`)
+		UNION SELECT p.name, f.sha256 FROM factory_images f JOIN products p ON p.id = f.product_id
+		ORDER BY 1, 2`)
 	if err != nil {
 		return nil, 0, err
 	}

@@ -69,7 +69,7 @@ The image runs the server as user 65532, with all its data in `/data`: a SQLite 
 There are two ways to serve HTTPS, set by `TLS_MODE`:
 
 - **`acme`**: the server answers HTTPS on 443 itself, with a Let's Encrypt certificate for the host in `PUBLIC_URL`, and uses port 80 for Let's Encrypt's checks and to send browsers to HTTPS. Ports 80 and 443 must reach it from the internet. [`examples/compose.acme.yaml`](examples/compose.acme.yaml) runs it with Docker Compose.
-- **`proxy`**: the server answers plain HTTP on 8080 (`HTTP_ADDR`), and your reverse proxy does HTTPS for `PUBLIC_URL` and sends everything on. Set `TRUSTED_PROXIES` to the proxy's address, so the log and the login rate limit see the real client. [`examples/compose.proxy.yaml`](examples/compose.proxy.yaml) has Caddy in front of it. The proxy must allow uploads as large as `MAX_IMAGE_SIZE`, and must not cache `*.json` (the server says `no-cache`).
+- **`proxy`**: the server answers plain HTTP on 8080 (`HTTP_ADDR`), and your reverse proxy does HTTPS for `PUBLIC_URL` and sends everything on. Set `TRUSTED_PROXIES` to the proxy's address, so the log and the login rate limit see the real client. [`examples/compose.proxy.yaml`](examples/compose.proxy.yaml) has Caddy in front of it. The proxy must allow uploads of twice `MAX_IMAGE_SIZE` plus 1 MiB (an image with its factory image), and must not cache `*.json` (the server says `no-cache`).
 
 `PUBLIC_URL` is what devices and browsers use, so it's always `https://`, in both modes. Absolute links and the OpenID Connect redirect are built from it, and forms from any other origin are refused, so the admin interface only works when reached through that address.
 
@@ -156,9 +156,13 @@ A release passes all of them or nothing changes. The server rewrites only the Ma
 
 **Promoting** a release from `beta` to `stable` is another upload: sign the same image for `stable` and upload only the Manifest. The server already has the image.
 
+**Factory images**: a release can also carry the whole flash for an empty device, the bootloader, the partition table and the image, as pioarduino writes it to `.pio/build/<env>/firmware.factory.bin` (or `esptool merge-bin` from the same build). Upload it with the release, or later with the same Manifest file. The server checks that it starts with a bootloader where the chip loads it, has its partition table at 0x8000, holds exactly the release's image at the start of its `factory` or `ota_0` partition, and fits the flash its bootloader is built for. It may be up to 1 MiB larger than `MAX_IMAGE_SIZE`. Devices are never sent it; promoting the image keeps it, and it goes with the image.
+
+**Installing on a device**: a channel whose current release has a factory image gets *Install on a device* on the product's page. Connect an empty board (or one to start over) over USB, open the page in Chrome or Edge on a computer (they have Web Serial; Safari, Firefox and phones don't), and choose its serial port. The page checks that the board's chip and flash size match the factory image, erases the flash unless you untick it, writes the image, has the board check what was written, and resets it, so it starts as a new device with its Provisioning Portal open. Each attempt, with the board's chip and MAC address, goes into the audit log. The page uses [esptool-js](https://github.com/espressif/esptool-js) by Espressif (Apache License 2.0), served by this server itself; it's the only admin page that runs scripts.
+
 **History**: each channel keeps every release uploaded to it. *Make current* on a release's page serves it again, for example to stop an update that turned out bad. Devices that already installed the newer version keep it, since they never install an older one unless you sign a downgrade for it; the page explains this. A release no channel serves can be deleted; its image goes once no release uses it.
 
-The product page shows, per UTC day, how often each channel's Manifest was fetched (devices checking for updates) and how often each image was downloaded whole. No addresses or device details are kept. The **audit log** (in the menu, and per product) lists logins, uploads, *Make current*, deletes, token and key changes, and group changes, with who did them. Counts and audit entries are kept for 400 days.
+The product page shows, per UTC day, how often each channel's Manifest was fetched (devices checking for updates) and how often each image was downloaded whole. No addresses or device details are kept. The **audit log** (in the menu, and per product) lists logins, uploads, *Make current*, deletes, token and key changes, group changes and devices installed from the browser, with who did them. Counts and audit entries are kept for 400 days.
 
 ## Uploads from CI
 
@@ -171,6 +175,8 @@ curl --fail-with-body -H "Authorization: Bearer $UPDATES_KEY" \
   https://updates.example.com/api/v1/products/thermostat/releases
 ```
 
+Add `-F factory=@firmware.factory.bin` to send the factory image along.
+
 The answer is JSON: `201` with the release, `200` with `"unchanged": true` when that exact Manifest is already current, or an error with a code and a message saying what to do:
 
 | Code | Status | |
@@ -181,7 +187,8 @@ The answer is JSON: `201` with the release, `200` with `"unchanged": true` when 
 | `manifest-invalid` | 400 | The Manifest isn't one a device would read. |
 | `unsigned`, `signature-invalid` | 400 | No `manifestSignature`, or it doesn't verify for this channel with the product's key. |
 | `image-missing`, `image-mismatch` | 400 | No image, and the server doesn't have one with that SHA-256; or the image isn't the Manifest's. |
-| `too-large` | 413 | The image is larger than `MAX_IMAGE_SIZE`. |
+| `factory-invalid`, `factory-mismatch` | 400 | The factory image isn't laid out for an empty device; or its app isn't the Manifest's image. |
+| `too-large` | 413 | The image is larger than `MAX_IMAGE_SIZE`, or the factory image more than 1 MiB larger than that. |
 | `version-exists`, `older-than-current` | 409 | The channel has this version, or a newer one current. |
 | `downgrade-not-from-current` | 409 | A downgrade whose `downgradeFrom` doesn't name the channel's current version: devices running it would ignore it. |
 
@@ -213,7 +220,7 @@ Devices need EspManager 0.7.0 or later, which signs the version and channel alon
 docker exec esp-manager-server esp-manager-server backup - > backup-$(date +%F).tar.gz
 ```
 
-writes the database and every image it uses to one `.tar.gz`, while the server runs; with Kubernetes, `kubectl exec deploy/esp-manager-server -- esp-manager-server backup - > …`. The database in it is a consistent snapshot. The certificate isn't included: a new server gets its own. Keep the backups somewhere the server can't reach; the Signing Key is never on the server, so a backup holds nothing that can sign firmware, but it does hold the hashes of API keys, device tokens and sessions.
+writes the database and every image and factory image it uses to one `.tar.gz`, while the server runs; with Kubernetes, `kubectl exec deploy/esp-manager-server -- esp-manager-server backup - > …`. The database in it is a consistent snapshot. The certificate isn't included: a new server gets its own. Keep the backups somewhere the server can't reach; the Signing Key is never on the server, so a backup holds nothing that can sign firmware, but it does hold the hashes of API keys, device tokens and sessions.
 
 To restore, start from an empty volume and run `restore` before the server starts on it:
 

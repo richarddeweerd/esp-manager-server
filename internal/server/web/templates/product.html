@@ -28,6 +28,7 @@
 {{range .Data.Channels}}
 <h3>{{.Name}} <span class="muted">· serves {{if .Current}}{{.Current.Version}}{{else}}nothing{{end}} since {{datetime .ChangedAt}}</span></h3>
 {{with index $.Data.Fetches .Name}}<p class="muted">Manifest fetches: {{.Today}} today · {{.Week}} in 7 days · {{.Month}} in 30 days</p>{{end}}
+{{if and .Current .Current.FactoryChip}}<p><a class="btn secondary" href="/admin/products/{{$p}}/install/{{.Name}}">Install {{.Current.Version}} on a device</a> <span class="muted">· an empty {{.Current.FactoryChip}} over USB, from Chrome or Edge</span></p>{{end}}
 <table>
 <thead><tr><th>Version</th><th>Uploaded</th><th>By</th><th>Image</th><th class="num" title="Today / 30 days">Downloads</th><th></th></tr></thead>
 <tbody>
@@ -35,7 +36,8 @@
 <tr>
   <td><a href="/admin/products/{{$p}}/releases/{{.ID}}">{{.Version}}</a>
     {{if .Current}} <span class="tag current">current</span>{{end}}
-    {{if .DowngradeFrom}} <span class="tag warn">downgrade</span>{{end}}</td>
+    {{if .DowngradeFrom}} <span class="tag warn">downgrade</span>{{end}}
+    {{if .FactoryChip}} <span class="tag" title="Has a factory image for an {{.FactoryChip}}">factory</span>{{end}}</td>
   <td>{{datetime .UploadedAt}}</td>
   <td>{{.UploadedBy}}</td>
   <td class="mono" title="{{.SHA256}}">{{short .SHA256}} · {{bytes .Size}}</td>
@@ -62,6 +64,9 @@
   <div class="field"><label for="image">Image (.bin)</label>
     <input type="file" id="image" name="image" accept=".bin,application/octet-stream">
     <small>Leave it out to promote an image this product already has, such as beta's to stable (sign the Manifest for the new channel). At most {{bytes .Data.MaxImageSize}}.</small></div>
+  <div class="field"><label for="factory">Factory image (.factory.bin, optional)</label>
+    <input type="file" id="factory" name="factory" accept=".bin,application/octet-stream">
+    <small>The whole flash for an empty device, from the same build: pioarduino writes it as <code>.pio/build/&lt;env&gt;/firmware.factory.bin</code>. It's checked to hold exactly this image, and lets you install the release on new devices from this site. Uploading it with a release a channel serves already adds it.</small></div>
   <button class="btn">Upload</button>
 </form>
 </div>
