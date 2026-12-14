@@ -4,6 +4,16 @@ All notable changes to esp-manager-server are recorded here. The format follows 
 
 ## [Unreleased]
 
+The database moves to schema version 4 at start-up, so take a `backup` before upgrading; 0.3.x refuses it afterwards. Settings don't change.
+
+### Added
+
+- A public install page per product (#14, US19.11.5 and US19.11.6). *Switch on* on the *Access* tab gives the product a secret link, `/install/<slug>` (128 random bits), where anyone can install it on a board over USB from Chrome or Edge without logging in, with the same checks as the admin's install page. It offers one release: the current release of a channel (`stable` by default, following it) or one pinned release; visitors can't choose. *New link* replaces the link and *Switch off* stops the page; each change is audited (`public-install-on`, `-off`, `-new-link`, `-offer`). The *Access* tab warns when the product requires a device token, since anyone with the link can download the offered release's firmware. Successful installs are counted per day and release (count kind `install`, shown on the *Access* tab); nothing about the visitor or the board is stored. A pinned release can't be deleted while the page offers it.
+
+### Changed
+
+- `install` can't be a product name any more: it's the public install page's path. A product already called `install` stops being reachable; rename it by creating a new product.
+
 ## [0.3.1] - 2026-12-11
 
 ### Changed

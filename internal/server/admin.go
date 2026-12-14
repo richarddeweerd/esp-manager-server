@@ -26,6 +26,7 @@ func (s *Server) adminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /admin/products", s.checkedForm(s.createProduct))
 	mux.HandleFunc("GET /admin/products/{product}", s.loggedIn(s.productPage))
 	mux.HandleFunc("POST /admin/products/{product}/token", s.checkedForm(s.setToken))
+	mux.HandleFunc("POST /admin/products/{product}/install-page", s.checkedForm(s.setInstallPage))
 	mux.HandleFunc("POST /admin/products/{product}/releases", s.loggedIn(s.adminUpload))
 	mux.HandleFunc("GET /admin/products/{product}/releases/{id}", s.loggedIn(s.releasePage))
 	mux.HandleFunc("POST /admin/products/{product}/releases/{id}/current", s.checkedForm(s.makeCurrent))
@@ -136,8 +137,16 @@ type productData struct {
 	PublicURL    string
 	Channel      string
 	MaxImageSize int64
-	// Manifest fetches by channel, and image downloads by SHA-256.
-	Fetches, Downloads map[string]store.Counts
+	// Manifest fetches by channel, image downloads by SHA-256, and boards installed from the
+	// public page by release id.
+	Fetches, Downloads, Installs map[string]store.Counts
+	// InstallURL is the public install page's link, "" while it's off; InstallOffer is the release
+	// it offers, nil when its channel serves nothing.
+	InstallURL   string
+	InstallOffer *store.Release
+	// InstallsOffered counts boards installed from the public page with the offered release,
+	// InstallsAll with any.
+	InstallsOffered, InstallsAll store.Counts
 }
 
 func (s *Server) productPage(w http.ResponseWriter, r *http.Request) {
@@ -179,8 +188,31 @@ func (s *Server) showProduct(w http.ResponseWriter, r *http.Request, p *store.Pr
 		s.pageError(w, r, sess, err)
 		return
 	}
+	installs, err := store.ProductCounts(r.Context(), s.db, p.ID, store.CountInstall, now)
+	if err != nil {
+		s.pageError(w, r, sess, err)
+		return
+	}
+	offer, err := store.OfferedRelease(r.Context(), s.db, p)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		s.pageError(w, r, sess, err)
+		return
+	}
 	d := productData{Tab: tab, Product: p, Groups: groups, Channels: channels, Keys: keys, PublicURL: s.cfg.PublicURL.String(),
-		Channel: channel, MaxImageSize: s.cfg.MaxImageSize, Fetches: fetches, Downloads: downloads}
+		Channel: channel, MaxImageSize: s.cfg.MaxImageSize, Fetches: fetches, Downloads: downloads, Installs: installs,
+		InstallOffer: offer}
+	if p.Install.On() {
+		d.InstallURL = d.PublicURL + "/install/" + p.Install.Slug
+	}
+	for id, c := range installs {
+		if offer != nil && id == strconv.FormatInt(offer.ID, 10) {
+			d.InstallsOffered = c
+		}
+		d.InstallsAll.Today += c.Today
+		d.InstallsAll.Week += c.Week
+		d.InstallsAll.Month += c.Month
+		d.InstallsAll.All += c.All
+	}
 	for _, g := range groups {
 		if g.ID == p.GroupID {
 			d.GroupName = g.Name
@@ -218,6 +250,69 @@ func (s *Server) setToken(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := store.Audit(r.Context(), s.db, sess.User.Actor(), "set-device-token", p.Name,
 		map[string]any{"required": token != ""}); err != nil {
+		s.pageError(w, r, sess, err)
+		return
+	}
+	redirect(w, r, "/admin/products/"+p.Name+"?tab=access", message)
+}
+
+// setInstallPage switches the public install page on or off, gives it a new link, or changes what
+// it offers: "channel:<name>" follows that channel's current release, "release:<id>" pins one.
+func (s *Server) setInstallPage(w http.ResponseWriter, r *http.Request) {
+	p := s.adminProduct(w, r)
+	if p == nil {
+		return
+	}
+	sess := s.session(r)
+	page := p.Install
+	var action, message string
+	switch r.PostForm.Get("action") {
+	case "on":
+		action, message = "public-install-on", "The public install page is on: anyone with its link can install "+p.Name+"."
+		if !page.On() {
+			page.Slug = store.NewInstallSlug()
+		}
+	case "off":
+		action, message = "public-install-off", "The public install page is off; its link no longer works."
+		page.Slug = ""
+	case "new-link":
+		if !page.On() {
+			s.showProduct(w, r, p, http.StatusBadRequest, "Switch the public install page on first.", "", "access")
+			return
+		}
+		action, message = "public-install-new-link", "The public install page has a new link; the old one no longer works."
+		page.Slug = store.NewInstallSlug()
+	case "offer":
+		action, message = "public-install-offer", "The public install page offers what you chose."
+		kind, value, _ := strings.Cut(r.PostForm.Get("offer"), ":")
+		switch kind {
+		case "channel":
+			if !store.ValidChannel(value) {
+				s.showProduct(w, r, p, http.StatusBadRequest, "That isn't a channel name.", "", "access")
+				return
+			}
+			page.Channel, page.ReleaseID = value, 0
+		case "release":
+			id, err := strconv.ParseInt(value, 10, 64)
+			if err != nil || id <= 0 {
+				s.showProduct(w, r, p, http.StatusBadRequest, "Choose a release to offer.", "", "access")
+				return
+			}
+			page.ReleaseID = id
+		default:
+			s.showProduct(w, r, p, http.StatusBadRequest, "Choose what the page offers.", "", "access")
+			return
+		}
+	default:
+		s.showProduct(w, r, p, http.StatusBadRequest, "The form asked for nothing the server knows.", "", "access")
+		return
+	}
+	err := store.SetInstallPage(r.Context(), s.db, p, page, sess.User.Actor(), action)
+	if errors.Is(err, store.ErrNotFound) {
+		s.showProduct(w, r, p, http.StatusBadRequest, "That release isn't one of "+p.Name+"'s.", "", "access")
+		return
+	}
+	if err != nil {
 		s.pageError(w, r, sess, err)
 		return
 	}
@@ -391,6 +486,11 @@ func (s *Server) deleteRelease(w http.ResponseWriter, r *http.Request) {
 	if errors.Is(err, store.ErrCurrent) {
 		s.renderError(w, sess, http.StatusConflict,
 			rel.Version+" is what "+rel.Channel+" serves, so it can't be deleted. Make another release current first.")
+		return
+	}
+	if errors.Is(err, store.ErrOffered) {
+		s.renderError(w, sess, http.StatusConflict,
+			rel.Version+" is what the public install page offers, so it can't be deleted. Change the page's offer on the Access tab first.")
 		return
 	}
 	if err != nil {

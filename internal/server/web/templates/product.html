@@ -104,6 +104,43 @@
 </section>
 
 <section class="panel">
+  <h2>Public install page</h2>
+  {{$i := $d.Product.Install}}{{$o := $d.InstallOffer}}
+  {{if $d.InstallURL}}
+  <p>Anyone with this link can install {{$p}} on a board over USB from Chrome or Edge, without logging in:</p>
+  <p><a class="mono" href="{{$d.InstallURL}}">{{$d.InstallURL}}</a></p>
+  <div><form class="inline" method="post" action="{{$base}}/install-page">
+    <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="action" value="new-link">
+    <button class="btn secondary" title="The old link stops working">New link</button></form>
+  <form class="inline" method="post" action="{{$base}}/install-page">
+    <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="action" value="off">
+    <button class="btn secondary">Switch off</button></form></div>
+  {{else}}
+  <p class="muted">Off. When it's on, anyone you give its secret link can install {{$p}} on a board over USB from Chrome or Edge, without logging in.</p>
+  {{end}}
+  <p>It offers {{if $i.ReleaseID}}{{with $o}}{{.Version}} from {{.Channel}}{{end}}, pinned{{else}}the current release of {{$i.Channel}}{{with $o}}, now {{.Version}}{{else}}, which serves nothing yet{{end}}{{end}}.
+    {{with $o}}{{if not .FactoryChip}}<strong class="bad">{{.Version}} has no factory image, so the page can't install it.</strong>{{end}}{{end}}</p>
+  {{if $d.Product.RequiresToken}}<p class="bad">{{$p}} requires a device token, but the public install page lets anyone with its link download the offered release's firmware.</p>{{end}}
+  <p class="muted">{{if $d.InstallsAll.All}}Installed from this page: {{$d.InstallsOffered.Today}} today and {{$d.InstallsOffered.Month}} in 30 days with the offered release, {{$d.InstallsAll.Month}} in 30 days in all.{{else}}Nothing installed from this page yet.{{end}} Only successful installs are counted; nothing about the visitor or the board is kept.</p>
+  <form method="post" action="{{$base}}/install-page">
+    <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="action" value="offer">
+    <div class="field"><label for="install_offer">Offer</label>
+      <select id="install_offer" name="offer">
+        {{if not $d.Channels}}<option value="channel:stable" selected>The current release of stable</option>{{end}}
+        {{range $d.Channels}}<option value="channel:{{.Name}}"{{if and (not $i.ReleaseID) (eq .Name $i.Channel)}} selected{{end}}>The current release of {{.Name}}{{with .Current}} (now {{.Version}}){{end}}</option>{{end}}
+        {{range $d.Channels}}{{$c := .Name}}{{range .History}}{{if .FactoryChip}}<option value="release:{{.ID}}"{{if eq .ID $i.ReleaseID}} selected{{end}}>{{.Version}} from {{$c}}, pinned</option>{{end}}{{end}}{{end}}
+      </select>
+      <small>Following a channel offers each new release once it's current there. Only releases with a factory image can be pinned.</small></div>
+    <button class="btn secondary">Save offer</button>
+  </form>
+  {{if not $d.InstallURL}}
+  <form method="post" action="{{$base}}/install-page">
+    <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="action" value="on">
+    <button class="btn">Switch on</button></form>
+  {{end}}
+</section>
+
+<section class="panel">
   <h2>API keys</h2>
   <p class="muted">For uploads from CI: <code>POST {{$d.PublicURL}}/api/v1/products/{{$p}}/releases</code> with <code>Authorization: Bearer &lt;key&gt;</code>.</p>
   {{if $d.Keys}}

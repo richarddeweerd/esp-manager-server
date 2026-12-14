@@ -1,5 +1,6 @@
 // The install page: flashes a factory image onto a board over Web Serial with esptool-js, then
-// records the result in the audit log. Everything comes from this server; the page's
+// reports the result: to the audit log on the admin page, as a count of successful installs on the
+// public one, which sends nothing about the board. Everything comes from this server; the page's
 // Content-Security-Policy allows nothing else.
 import { ESPLoader, Transport } from "/static/esptool-js/bundle.js";
 
@@ -56,19 +57,19 @@ function flashBytes(size) {
   return m ? Number(m[1]) * (m[2] === "MB" ? MB : 1024) : 0;
 }
 
-// report records the attempt in the audit log; a failure to do so is shown, not thrown.
+// report records the attempt; a failure to do so is shown, not thrown. The public page counts only
+// successful installs and sends nothing else.
 async function report(result, chip, mac, error) {
-  const body = new URLSearchParams({
+  if (d.public && result !== "ok") return;
+  const body = d.public ? new URLSearchParams() : new URLSearchParams({
     csrf: $("install-csrf").value, result, chip, mac,
     error: error.replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, 300),
   });
   try {
-    const res = await fetch(`/admin/products/${d.product}/releases/${d.release}/flashed`, {
-      method: "POST", body, credentials: "same-origin",
-    });
+    const res = await fetch(d.reportUrl, { method: "POST", body, credentials: "same-origin" });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
   } catch (e) {
-    terminal.writeLine(`Recording this in the audit log failed: ${e.message}`);
+    if (!d.public) terminal.writeLine(`Recording this in the audit log failed: ${e.message}`);
   }
 }
 
@@ -112,7 +113,9 @@ button.addEventListener("click", async () => {
     await loader.after("hard_reset");
     await report("ok", chip, mac, "");
     const name = "esp-" + mac.replace(/:/g, "").slice(-6).toLowerCase();
-    say(`Installed. The board restarts and opens its Provisioning Portal: join its Wi-Fi network from a phone (${name} with the default name prefix) to set it up.`, "ok");
+    say(d.public
+      ? "Installed. The board restarts and opens its own Wi-Fi network: join it from a phone to set the device up."
+      : `Installed. The board restarts and opens its Provisioning Portal: join its Wi-Fi network from a phone (${name} with the default name prefix) to set it up.`, "ok");
   } catch (e) {
     if (e && e.name === "NotFoundError") {
       say("No port was chosen.");

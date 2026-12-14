@@ -13,6 +13,18 @@ import (
 // ErrCurrent is returned when deleting a release that a channel serves.
 var ErrCurrent = errors.New("the release is its channel's current release")
 
+// ErrOffered is returned when deleting the release the public install page offers, pinned.
+var ErrOffered = errors.New("the public install page offers the release")
+
+// OfferedRelease returns the release the product's public install page offers: the pinned one,
+// or its channel's current one; ErrNotFound when the channel serves nothing.
+func OfferedRelease(ctx context.Context, db *sql.DB, product *Product) (*Release, error) {
+	if product.Install.ReleaseID != 0 {
+		return ReleaseByID(ctx, db, product.ID, product.Install.ReleaseID)
+	}
+	return ServedRelease(ctx, db, product.ID, product.Install.Channel)
+}
+
 // ProductSummary is a product as the product list shows it.
 type ProductSummary struct {
 	Name          string
@@ -219,6 +231,20 @@ func DeleteRelease(ctx context.Context, db *sql.DB, product *Product, id int64, 
 	}
 	if r.Current {
 		return ErrCurrent
+	}
+	// A pinned release can't go while the public page offers it; while the page is off, the page
+	// goes back to following its channel.
+	var pinnedOn bool
+	if err := tx.QueryRowContext(ctx, `SELECT install_slug IS NOT NULL FROM products WHERE id = ? AND install_release_id = ?`,
+		product.ID, id).Scan(&pinnedOn); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if pinnedOn {
+		return ErrOffered
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE products SET install_release_id = NULL WHERE id = ? AND install_release_id = ?`,
+		product.ID, id); err != nil {
+		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM releases WHERE id = ?`, id); err != nil {
 		return err
