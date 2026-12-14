@@ -4,7 +4,9 @@ All notable changes to esp-manager-server are recorded here. The format follows 
 
 ## [Unreleased]
 
-The database moves to schema version 4 at start-up, so take a `backup` before upgrading; 0.3.x refuses it afterwards. Settings don't change.
+## [0.4.0] - 2026-12-14
+
+A public install page per product. The database moves to schema version 4 at start-up, so take a `backup` before upgrading; 0.3.x refuses it afterwards. Settings don't change.
 
 ### Added
 
@@ -77,7 +79,8 @@ The first release: an Update Server for EspManager 0.7.0 and later.
 - `SQLITE_JOURNAL_MODE=delete` for volumes on NFS.
 - A Docker image, `ghcr.io/richarddeweerd/esp-manager-server`, for linux/amd64, running as a non-root user with its data in `/data`.
 
-[Unreleased]: https://github.com/richarddeweerd/esp-manager-server/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/richarddeweerd/esp-manager-server/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/richarddeweerd/esp-manager-server/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/richarddeweerd/esp-manager-server/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/richarddeweerd/esp-manager-server/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/richarddeweerd/esp-manager-server/compare/v0.1.1...v0.2.0
