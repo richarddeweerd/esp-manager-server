@@ -30,6 +30,11 @@ func (s *Server) installRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /admin/products/{product}/install/{channel}", s.loggedIn(s.installPage))
 	mux.HandleFunc("GET /admin/products/{product}/factory/{file}", s.loggedIn(s.factoryFile))
 	mux.HandleFunc("POST /admin/products/{product}/releases/{id}/flashed", s.checkedForm(s.flashed))
+	// The public install page (US19.11.5), for anyone with the link. Its factory image is four
+	// segments deep: three would clash with the device routes' /{product}/images/{file}.
+	mux.HandleFunc("GET /install/{slug}", s.publicInstallPage)
+	mux.HandleFunc("GET /install/{slug}/files/factory.bin", s.publicFactoryFile)
+	mux.HandleFunc("POST /install/{slug}/installed", s.publicInstalled)
 	for path, file := range map[string]string{
 		"/static/install.js":           "web/static/install.js",
 		"/static/esptool-js/bundle.js": "web/static/esptool-js/bundle.js",
@@ -51,9 +56,12 @@ type installData struct {
 	Channel string
 	Release *store.Release
 	Factory *store.FactoryImage
-	// FactoryURL is where the page fetches the factory image.
-	FactoryURL     string
-	EsptoolVersion string
+	// FactoryURL is where the page fetches the factory image, and ReportURL where it reports the
+	// result: the audit log on the admin page, a count on the public one.
+	FactoryURL, ReportURL string
+	EsptoolVersion        string
+	// Public is set on the public install page, which shows no admin links.
+	Public bool
 }
 
 func (s *Server) installPage(w http.ResponseWriter, r *http.Request) {
@@ -90,16 +98,105 @@ func (s *Server) installPage(w http.ResponseWriter, r *http.Request) {
 	if err := s.pages["install"].ExecuteTemplate(&buf, "layout", view{Title: "Install " + p.Name, Session: sess,
 		Data: installData{Product: p, Channel: channel, Release: rel, Factory: fi,
 			FactoryURL:     "/admin/products/" + p.Name + "/factory/" + rel.SHA256 + ".bin",
+			ReportURL:      "/admin/products/" + p.Name + "/releases/" + strconv.FormatInt(rel.ID, 10) + "/flashed",
 			EsptoolVersion: esptoolJSVersion}}); err != nil {
 		s.log.Error("rendering a page", "page", "install", "error", err.Error())
 		http.Error(w, "the page failed to render", http.StatusInternalServerError)
 		return
 	}
+	writeInstallPage(w, buf.String())
+}
+
+func writeInstallPage(w http.ResponseWriter, page string) {
 	pageHeaders(w)
 	h := w.Header()
 	h.Set("Content-Security-Policy", installPolicy)
 	h.Set("Content-Type", "text/html; charset=utf-8")
-	w.Write([]byte(buf.String()))
+	w.Write([]byte(page))
+}
+
+// offered returns the product behind a public install link with the release its page offers and
+// that release's factory image. A link that isn't on answers 404, and an offer that can't be
+// installed (the channel serves nothing, or the release has no factory image) 503, both without
+// naming anything; ok is false when the request has been answered.
+func (s *Server) offered(w http.ResponseWriter, r *http.Request) (*store.Product, *store.Release, *store.FactoryImage, bool) {
+	p, err := store.ProductByInstallSlug(r.Context(), s.db, r.PathValue("slug"))
+	if errors.Is(err, store.ErrNotFound) {
+		s.renderError(w, nil, http.StatusNotFound, "This install link doesn't work (any more). Ask whoever gave it to you for a new one.")
+		return nil, nil, nil, false
+	}
+	var rel *store.Release
+	var fi *store.FactoryImage
+	if err == nil {
+		rel, err = store.OfferedRelease(r.Context(), s.db, p)
+	}
+	if err == nil {
+		fi, err = store.FactoryImageFor(r.Context(), s.db, p.ID, rel.SHA256)
+	}
+	if errors.Is(err, store.ErrNotFound) {
+		s.renderError(w, nil, http.StatusServiceUnavailable, "Nothing can be installed from this page right now. Try again later.")
+		return nil, nil, nil, false
+	}
+	if err != nil {
+		s.pageError(w, r, nil, err)
+		return nil, nil, nil, false
+	}
+	return p, rel, fi, true
+}
+
+// publicInstallPage is the install page for anyone with the product's secret link: the release
+// the admin chose, and nothing to choose.
+func (s *Server) publicInstallPage(w http.ResponseWriter, r *http.Request) {
+	p, rel, fi, ok := s.offered(w, r)
+	if !ok {
+		return
+	}
+	base := "/install/" + p.Install.Slug
+	var buf strings.Builder
+	if err := s.pages["install"].ExecuteTemplate(&buf, "layout", view{Title: "Install " + p.Name,
+		Data: installData{Product: p, Release: rel, Factory: fi, Public: true,
+			FactoryURL: base + "/files/factory.bin", ReportURL: base + "/installed",
+			EsptoolVersion: esptoolJSVersion}}); err != nil {
+		s.log.Error("rendering a page", "page", "install", "error", err.Error())
+		http.Error(w, "the page failed to render", http.StatusInternalServerError)
+		return
+	}
+	writeInstallPage(w, buf.String())
+}
+
+// publicFactoryFile sends the factory image of the release the public page offers, and no other.
+func (s *Server) publicFactoryFile(w http.ResponseWriter, r *http.Request) {
+	p, _, fi, ok := s.offered(w, r)
+	if !ok {
+		return
+	}
+	s.sendFactoryImage(w, r, p, fi)
+}
+
+// publicInstalled counts a board installed from the public page, for the release it offers. Only
+// the page itself may report (same origin); nothing about the visitor or the board is kept.
+func (s *Server) publicInstalled(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("Origin") == "" || !s.sameOrigin(r) {
+		http.Error(w, "only the install page may report", http.StatusForbidden)
+		return
+	}
+	p, err := store.ProductByInstallSlug(r.Context(), s.db, r.PathValue("slug"))
+	var rel *store.Release
+	if err == nil {
+		rel, err = store.OfferedRelease(r.Context(), s.db, p)
+	}
+	if errors.Is(err, store.ErrNotFound) {
+		http.Error(w, "no such install page", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		s.log.Error("counting an install", "error", err.Error())
+		http.Error(w, "the server failed", http.StatusInternalServerError)
+		return
+	}
+	s.counts.Add(p.ID, store.CountInstall, strconv.FormatInt(rel.ID, 10))
+	s.log.Info("device installed from the public page", "product", p.Name, "version", rel.Version)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // factoryFile sends the factory image of the product's app image <sha256>.bin, to logged-in admins
@@ -124,9 +221,14 @@ func (s *Server) factoryFile(w http.ResponseWriter, r *http.Request) {
 		s.pageError(w, r, sess, err)
 		return
 	}
+	s.sendFactoryImage(w, r, p, fi)
+}
+
+func (s *Server) sendFactoryImage(w http.ResponseWriter, r *http.Request, p *store.Product, fi *store.FactoryImage) {
+	appSHA := fi.AppSHA256
 	f, err := os.Open(s.imagePath(p.Name, fi.SHA256))
 	if err != nil {
-		s.pageError(w, r, sess, err)
+		s.pageError(w, r, s.session(r), err)
 		return
 	}
 	defer f.Close()

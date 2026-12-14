@@ -27,7 +27,7 @@ var (
 // reservedNames are the server's own top-level paths, which can't be product names.
 var reservedNames = map[string]bool{
 	"admin": true, "api": true, "login": true, "logout": true, "oidc": true, "static": true,
-	"healthz": true, "favicon.ico": true, "robots.txt": true, ".well-known": true,
+	"healthz": true, "favicon.ico": true, "robots.txt": true, ".well-known": true, "install": true,
 }
 
 // CheckProductName reports why name can't be a product's name, or nil if it can.
@@ -57,7 +57,21 @@ type Product struct {
 	GroupID int64
 	// deviceToken is the SHA-256 of the device token, nil when none is required.
 	deviceToken []byte
+	// Install is the public install page's settings.
+	Install InstallPage
 }
+
+// InstallPage is a product's public install page (US19.11.5). Slug, the link's secret part, is ""
+// while the page is off; the other settings stay. The page offers ReleaseID when it isn't 0
+// (pinned), otherwise Channel's current release.
+type InstallPage struct {
+	Slug      string
+	Channel   string
+	ReleaseID int64
+}
+
+// On reports whether the page is switched on.
+func (p InstallPage) On() bool { return p.Slug != "" }
 
 // RequiresToken reports whether devices must send a token.
 func (p *Product) RequiresToken() bool { return p.deviceToken != nil }
@@ -90,7 +104,7 @@ func CreateProduct(ctx context.Context, db *sql.DB, name, publicKeyPEM string) (
 	if err != nil {
 		return nil, err
 	}
-	return &Product{ID: id, Name: name, PublicKeyPEM: publicKeyPEM}, nil
+	return &Product{ID: id, Name: name, PublicKeyPEM: publicKeyPEM, Install: InstallPage{Channel: "stable"}}, nil
 }
 
 // ProductByName returns a product, or ErrNotFound.
@@ -98,12 +112,28 @@ func ProductByName(ctx context.Context, db *sql.DB, name string) (*Product, erro
 	if CheckProductName(name) != nil {
 		return nil, ErrNotFound
 	}
+	return scanProduct(db.QueryRowContext(ctx, `SELECT `+productColumns+` FROM products WHERE name = ?`, name).Scan)
+}
+
+// ProductByInstallSlug returns the product whose public install page is switched on with this
+// link, or ErrNotFound.
+func ProductByInstallSlug(ctx context.Context, db *sql.DB, slug string) (*Product, error) {
+	if !installSlug.MatchString(slug) {
+		return nil, ErrNotFound
+	}
+	return scanProduct(db.QueryRowContext(ctx, `SELECT `+productColumns+` FROM products WHERE install_slug = ?`, slug).Scan)
+}
+
+var installSlug = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+const productColumns = `id, name, public_key_pem, device_token_sha256, group_id,
+	install_slug, install_channel, install_release_id`
+
+func scanProduct(scan func(...any) error) (*Product, error) {
 	p := &Product{}
-	var token sql.NullString
-	var group sql.NullInt64
-	err := db.QueryRowContext(ctx,
-		`SELECT id, name, public_key_pem, device_token_sha256, group_id FROM products WHERE name = ?`, name).
-		Scan(&p.ID, &p.Name, &p.PublicKeyPEM, &token, &group)
+	var token, slug sql.NullString
+	var group, release sql.NullInt64
+	err := scan(&p.ID, &p.Name, &p.PublicKeyPEM, &token, &group, &slug, &p.Install.Channel, &release)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -111,12 +141,62 @@ func ProductByName(ctx context.Context, db *sql.DB, name string) (*Product, erro
 		return nil, err
 	}
 	p.GroupID = group.Int64
+	p.Install.Slug = slug.String
+	p.Install.ReleaseID = release.Int64
 	if token.Valid {
 		if p.deviceToken, err = hex.DecodeString(token.String); err != nil || len(p.deviceToken) != sha256.Size {
-			return nil, fmt.Errorf("product %s: damaged device token hash", name)
+			return nil, fmt.Errorf("product %s: damaged device token hash", p.Name)
 		}
 	}
 	return p, nil
+}
+
+// NewInstallSlug returns a new secret for a public install page's link: 128 random bits in hex.
+func NewInstallSlug() string { return randomHex(16) }
+
+// SetInstallPage stores the product's public install page settings and audits the change as
+// action ("public-install-on", "public-install-off", "public-install-new-link" or
+// "public-install-offer"). A pinned release must be one of the product's releases.
+func SetInstallPage(ctx context.Context, db *sql.DB, product *Product, page InstallPage, actor, action string) error {
+	if !ValidChannel(page.Channel) || (page.Slug != "" && !installSlug.MatchString(page.Slug)) {
+		return fmt.Errorf("install page: channel %q or link isn't valid", page.Channel)
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	detail := map[string]any{"on": page.On(), "channel": page.Channel}
+	var release any
+	if page.ReleaseID != 0 {
+		var version string
+		err := tx.QueryRowContext(ctx, `SELECT version FROM releases WHERE product_id = ? AND id = ?`,
+			product.ID, page.ReleaseID).Scan(&version)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		release = page.ReleaseID
+		detail["pinned"] = version
+	}
+	var slug any
+	if page.Slug != "" {
+		slug = page.Slug
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE products SET install_slug = ?, install_channel = ?,
+		install_release_id = ? WHERE id = ?`, slug, page.Channel, release, product.ID); err != nil {
+		return err
+	}
+	if err := audit(ctx, tx, actor, action, product.Name, detail); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	product.Install = page
+	return nil
 }
 
 // SetDeviceToken makes devices send token for product id; an empty token removes the

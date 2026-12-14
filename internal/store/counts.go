@@ -10,11 +10,13 @@ import (
 // Counts and the audit log are kept this long.
 const Retention = 400 * 24 * time.Hour
 
-// Count kinds: a fetch of a channel's Manifest (subject: the channel), and a download of an image
-// (subject: its SHA-256).
+// Count kinds: a fetch of a channel's Manifest (subject: the channel), a download of an image
+// (subject: its SHA-256), and a board installed from the public install page (subject: the
+// release's id).
 const (
 	CountManifest = "manifest"
 	CountImage    = "image"
+	CountInstall  = "install"
 )
 
 type countKey struct {
