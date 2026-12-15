@@ -205,6 +205,9 @@ func TestManagementCommands(t *testing.T) {
 	if code, out, _ := cmd("short\n", "set-device-token", "thermostat"); code != exitFailed {
 		t.Errorf("a short token: %d %q", code, out)
 	}
+	if code, _, errOut := cmd("a long device token\n", "set-device-token", "thermostat"); code != exitFailed || !strings.Contains(errOut, "no spaces") {
+		t.Errorf("a token with spaces: %d %q", code, errOut)
+	}
 	if code, out, _ := cmd("a-long-device-token\n", "set-device-token", "thermostat"); code != exitOK || !strings.Contains(out, "now needs") {
 		t.Errorf("set-device-token: %d %q", code, out)
 	}

@@ -235,8 +235,8 @@ func (s *Server) setToken(w http.ResponseWriter, r *http.Request) {
 	token, message := "", "Any device can fetch "+p.Name+"'s firmware now."
 	if r.PostForm.Get("clear") != "1" {
 		token = strings.TrimSpace(r.PostForm.Get("token"))
-		if len(token) < 16 {
-			s.showProduct(w, r, p, http.StatusBadRequest, "A device token must be at least 16 characters.", "", "access")
+		if token == "" {
+			s.showProduct(w, r, p, http.StatusBadRequest, "Type the device token, or tick the box to stop requiring one.", "", "access")
 			return
 		}
 		message = "Devices must send the new token from now on."
@@ -244,12 +244,13 @@ func (s *Server) setToken(w http.ResponseWriter, r *http.Request) {
 		s.showProduct(w, r, p, http.StatusBadRequest, "Tick the box to stop requiring a token.", "", "access")
 		return
 	}
-	if err := store.SetDeviceToken(r.Context(), s.db, p.ID, token); err != nil {
-		s.pageError(w, r, sess, err)
+	err := store.SetDeviceToken(r.Context(), s.db, p, token, sess.User.Actor())
+	var bad *store.BadInput
+	if errors.As(err, &bad) {
+		s.showProduct(w, r, p, http.StatusBadRequest, bad.Error(), "", "access")
 		return
 	}
-	if err := store.Audit(r.Context(), s.db, sess.User.Actor(), "set-device-token", p.Name,
-		map[string]any{"required": token != ""}); err != nil {
+	if err != nil {
 		s.pageError(w, r, sess, err)
 		return
 	}

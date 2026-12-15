@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -206,7 +207,7 @@ func TestListProductsAndKeys(t *testing.T) {
 	p := testProduct(t, db, "thermostat")
 	testProduct(t, db, "heater")
 	release(t, db, p, "stable", "1.0.0", sha('a'))
-	SetDeviceToken(ctx, db, p.ID, "a-long-device-token")
+	SetDeviceToken(ctx, db, p, "a-long-device-token", "test")
 	list, err := ListProducts(ctx, db, time.Now())
 	if err != nil || len(list) != 2 || list[0].Name != "heater" || list[1].Channels != 1 || !list[1].RequiresToken {
 		t.Fatalf("products %+v %v", list, err)
@@ -224,5 +225,35 @@ func TestListProductsAndKeys(t *testing.T) {
 	}
 	if name, err := APIKeyProduct(ctx, db, id); err != nil || name != "thermostat" {
 		t.Errorf("APIKeyProduct %q %v", name, err)
+	}
+}
+
+func TestDeviceTokens(t *testing.T) {
+	db := testDB(t)
+	p := testProduct(t, db, "thermostat")
+	for _, bad := range []string{"short", "a long device token", "tab\tin-the-device-token", "non-ascii-tökén-for-devices", strings.Repeat("x", 257)} {
+		var b *BadInput
+		if err := SetDeviceToken(ctx, db, p, bad, "test"); !errors.As(err, &b) {
+			t.Errorf("%q: %v", bad, err)
+		}
+	}
+	if p.RequiresToken() {
+		t.Fatal("a refused token was set")
+	}
+	if err := SetDeviceToken(ctx, db, p, strings.Repeat("x", 256), "someone"); err != nil || !p.RequiresToken() || !p.TokenMatches(strings.Repeat("x", 256)) {
+		t.Fatalf("a valid token: %v", err)
+	}
+	if err := SetDeviceToken(ctx, db, p, "", "someone"); err != nil || p.RequiresToken() {
+		t.Fatalf("clearing: %v", err)
+	}
+	// Audited in the same transaction, once per change and never for a refusal.
+	var n int
+	db.QueryRow(`SELECT count(*) FROM audit_log WHERE action = 'set-device-token' AND actor = 'someone'`).Scan(&n)
+	if n != 2 {
+		t.Errorf("%d audit entries", n)
+	}
+	db.QueryRow(`SELECT count(*) FROM audit_log WHERE action = 'set-device-token' AND actor = 'test'`).Scan(&n)
+	if n != 0 {
+		t.Errorf("%d audit entries for refusals", n)
 	}
 }

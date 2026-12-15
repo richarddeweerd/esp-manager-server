@@ -199,21 +199,59 @@ func SetInstallPage(ctx context.Context, db *sql.DB, product *Product, page Inst
 	return nil
 }
 
-// SetDeviceToken makes devices send token for product id; an empty token removes the
-// requirement. Only the token's SHA-256 is stored.
-func SetDeviceToken(ctx context.Context, db *sql.DB, id int64, token string) error {
-	var value any
-	if token != "" {
-		sum := sha256.Sum256([]byte(token))
-		value = hex.EncodeToString(sum[:])
+// Device tokens are 16 to 256 characters of printable ASCII without spaces: devices send them
+// in an HTTP header (Authorization: Bearer <token>).
+const (
+	minDeviceToken = 16
+	maxDeviceToken = 256
+)
+
+// CheckDeviceToken returns a BadInput saying why token can't be a device token, or nil.
+func CheckDeviceToken(token string) error {
+	if len(token) < minDeviceToken || len(token) > maxDeviceToken {
+		return badInput("A device token must be %d to %d characters.", minDeviceToken, maxDeviceToken)
 	}
-	res, err := db.ExecContext(ctx, `UPDATE products SET device_token_sha256 = ? WHERE id = ?`, value, id)
+	for i := 0; i < len(token); i++ {
+		if token[i] <= ' ' || token[i] > '~' {
+			return badInput("A device token may only hold letters, digits and punctuation: no spaces or other characters.")
+		}
+	}
+	return nil
+}
+
+// SetDeviceToken makes devices send token for the product, or removes the requirement when token
+// is empty, and records it in the audit log as actor's set-device-token. A token CheckDeviceToken
+// refuses gives its BadInput. Only the token's SHA-256 is stored.
+func SetDeviceToken(ctx context.Context, db *sql.DB, product *Product, token, actor string) error {
+	var value any
+	var sum []byte
+	if token != "" {
+		if err := CheckDeviceToken(token); err != nil {
+			return err
+		}
+		s := sha256.Sum256([]byte(token))
+		sum = s[:]
+		value = hex.EncodeToString(sum)
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx, `UPDATE products SET device_token_sha256 = ? WHERE id = ?`, value, product.ID)
 	if err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrNotFound
 	}
+	if err := audit(ctx, tx, actor, "set-device-token", product.Name, map[string]any{"required": token != ""}); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	product.deviceToken = sum
 	return nil
 }
 

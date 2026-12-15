@@ -260,7 +260,10 @@ func TestDeviceTokenForm(t *testing.T) {
 	}
 
 	b.get("/admin/products/thermostat")
-	expectPage(t, b.post("/admin/products/thermostat/token", url.Values{"token": {"short"}}), http.StatusBadRequest, "at least 16")
+	expectPage(t, b.post("/admin/products/thermostat/token", url.Values{"token": {"short"}}), http.StatusBadRequest, "16 to 256")
+	// The same rule as the CLI's: devices send the token in a header, so no spaces (#15).
+	expectPage(t, b.post("/admin/products/thermostat/token", url.Values{"token": {"a long device token"}}), http.StatusBadRequest, "no spaces")
+	expectPage(t, b.post("/admin/products/thermostat/token", url.Values{"token": {""}}), http.StatusBadRequest, "Type the device token")
 	expectRedirect(t, b.post("/admin/products/thermostat/token", url.Values{"token": {"a-long-device-token"}}), "/admin/products/thermostat?tab=access")
 	if device("") != 401 || device("a-long-device-token") != 200 {
 		t.Errorf("with a token: %d, %d", device(""), device("a-long-device-token"))

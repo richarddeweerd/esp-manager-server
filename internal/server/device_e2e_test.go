@@ -50,7 +50,7 @@ func TestADeviceInstallsASignedReleaseThroughATLSProxy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SetDeviceToken(ctx, s.db, p.ID, "device-token-1"); err != nil {
+	if err := store.SetDeviceToken(ctx, s.db, p, "device-token-0001", "test"); err != nil {
 		t.Fatal(err)
 	}
 	// The server in proxy mode, plain HTTP, behind a reverse proxy that does TLS.
@@ -98,7 +98,7 @@ func TestADeviceInstallsASignedReleaseThroughATLSProxy(t *testing.T) {
 			t.Fatalf("a device only fetches https://, not %s", u)
 		}
 		req, _ := http.NewRequest("GET", u, nil)
-		req.Header.Set("Authorization", "Bearer device-token-1")
+		req.Header.Set("Authorization", "Bearer device-token-0001")
 		resp, err := device.Do(req)
 		if err != nil {
 			t.Fatal(err)
