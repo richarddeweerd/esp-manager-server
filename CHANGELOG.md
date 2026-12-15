@@ -4,6 +4,8 @@ All notable changes to esp-manager-server are recorded here. The format follows 
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-15
+
 ### Fixed
 
 - The admin form accepted a device token with spaces, which the `set-device-token` command refused (#15). Both now use one rule, checked by the store: 16 to 256 printable ASCII characters without spaces, since devices send the token in an HTTP header. Existing tokens keep working. The `set-device-token` audit entry is written in the same transaction as the change.
@@ -84,7 +86,8 @@ The first release: an Update Server for EspManager 0.7.0 and later.
 - `SQLITE_JOURNAL_MODE=delete` for volumes on NFS.
 - A Docker image, `ghcr.io/richarddeweerd/esp-manager-server`, for linux/amd64, running as a non-root user with its data in `/data`.
 
-[Unreleased]: https://github.com/richarddeweerd/esp-manager-server/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/richarddeweerd/esp-manager-server/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/richarddeweerd/esp-manager-server/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/richarddeweerd/esp-manager-server/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/richarddeweerd/esp-manager-server/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/richarddeweerd/esp-manager-server/compare/v0.2.0...v0.3.0
