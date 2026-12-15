@@ -4,6 +4,11 @@ All notable changes to esp-manager-server are recorded here. The format follows 
 
 ## [Unreleased]
 
+### Fixed
+
+- The admin form accepted a device token with spaces, which the `set-device-token` command refused (#15). Both now use one rule, checked by the store: 16 to 256 printable ASCII characters without spaces, since devices send the token in an HTTP header. Existing tokens keep working. The `set-device-token` audit entry is written in the same transaction as the change.
+- A factory image whose file on disk doesn't have its recorded size is no longer sent to the install pages (#16): the server answers 500 and logs it, as it already did for device images, instead of the page finding out after erasing the board.
+
 ## [0.4.0] - 2026-12-14
 
 A public install page per product. The database moves to schema version 4 at start-up, so take a `backup` before upgrading; 0.3.x refuses it afterwards. Settings don't change.
