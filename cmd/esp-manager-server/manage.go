@@ -66,13 +66,7 @@ func manage(ctx context.Context, cmd string, args []string, e env) int {
 				return err
 			}
 			token := strings.TrimSpace(line)
-			if token != "" && (len(token) < 16 || strings.ContainsAny(token, " \t")) {
-				return errors.New("a device token needs at least 16 characters and no spaces")
-			}
-			if err := store.SetDeviceToken(ctx, db, p.ID, token); err != nil {
-				return err
-			}
-			if err := store.Audit(ctx, db, cliActor, "set-device-token", p.Name, map[string]any{"required": token != ""}); err != nil {
+			if err := store.SetDeviceToken(ctx, db, p, token, cliActor); err != nil {
 				return err
 			}
 			if token == "" {

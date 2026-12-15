@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -194,5 +196,29 @@ func TestADeviceTokenWarnsOnThePublicPage(t *testing.T) {
 		"requires a device token, but the public install page lets anyone with its link download")
 	if !f.product.Install.On() && f.product.Name != "thermostat" {
 		t.Fatal("unexpected fixture")
+	}
+}
+
+// A factory image damaged on disk is refused before it reaches the install page (#16).
+func TestADamagedFactoryImageIsNotSent(t *testing.T) {
+	f, b := newAdminFixture(t)
+	app, factory := s3Factory(t)
+	r := newRelease("1.0.0", string(app))
+	f.expect(f.uploadSigned(r, r.signed(t, f.signer, "stable"), "stable", factory), http.StatusCreated, "")
+	b.login()
+	link := publicLink(t, b)
+	if err := os.Truncate(f.s.imagePath("thermostat", shaHex(factory)), int64(len(factory)/2)); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/admin/products/thermostat/factory/" + shaHex(app) + ".bin", link + "/files/factory.bin"} {
+		var rec *httptest.ResponseRecorder
+		if strings.HasPrefix(path, "/admin/") {
+			rec = b.get(path)
+		} else {
+			rec = newBrowser(t, f.s).get(path)
+		}
+		if rec.Code != http.StatusInternalServerError || rec.Body.Len() > 10000 && bytes.Contains(rec.Body.Bytes(), factory[:64]) {
+			t.Errorf("%s: %d, %d bytes", path, rec.Code, rec.Body.Len())
+		}
 	}
 }

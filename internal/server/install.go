@@ -2,6 +2,7 @@ package server
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"regexp"
@@ -228,10 +229,16 @@ func (s *Server) sendFactoryImage(w http.ResponseWriter, r *http.Request, p *sto
 	appSHA := fi.AppSHA256
 	f, err := os.Open(s.imagePath(p.Name, fi.SHA256))
 	if err != nil {
-		s.pageError(w, r, s.session(r), err)
+		s.pageError(w, r, s.session(r), fmt.Errorf("factory image %s/%s is in the database but not on disk: %w", p.Name, fi.SHA256, err))
 		return
 	}
 	defer f.Close()
+	// As for device images: a file cut short or replaced on disk is refused here, not found out by
+	// the install page after it has erased the board.
+	if st, err := f.Stat(); err != nil || st.Size() != fi.Size {
+		s.pageError(w, r, s.session(r), fmt.Errorf("factory image %s/%s on disk doesn't have its %d bytes", p.Name, fi.SHA256, fi.Size))
+		return
+	}
 	h := w.Header()
 	h.Set("Content-Type", "application/octet-stream")
 	h.Set("Cache-Control", "no-store")

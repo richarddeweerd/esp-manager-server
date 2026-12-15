@@ -47,7 +47,7 @@ func TestFetchesAreCounted(t *testing.T) {
 	}
 
 	// A token the device lacks: nothing served, nothing counted.
-	store.SetDeviceToken(context.Background(), f.s.db, f.product.ID, "a-device-token-123")
+	store.SetDeviceToken(context.Background(), f.s.db, f.product, "a-device-token-123", "test")
 	f.do("GET", "/thermostat/stable.json")
 	if n := counted(t, f.s, store.CountManifest, "stable"); n != 3 {
 		t.Errorf("a refused fetch was counted: %d", n)

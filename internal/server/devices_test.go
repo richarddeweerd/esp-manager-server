@@ -244,7 +244,7 @@ func TestAnImageMissingOnDiskIsAServerError(t *testing.T) {
 
 func TestTheDeviceToken(t *testing.T) {
 	f := newFixture(t)
-	if err := store.SetDeviceToken(context.Background(), f.s.db, f.product.ID, "s3cret-device-token"); err != nil {
+	if err := store.SetDeviceToken(context.Background(), f.s.db, f.product, "s3cret-device-token", "test"); err != nil {
 		t.Fatal(err)
 	}
 	var stored string
@@ -275,7 +275,7 @@ func TestTheDeviceToken(t *testing.T) {
 		t.Errorf("unknown channel without a token: %d", rec.Code)
 	}
 
-	if err := store.SetDeviceToken(context.Background(), f.s.db, f.product.ID, ""); err != nil {
+	if err := store.SetDeviceToken(context.Background(), f.s.db, f.product, "", "test"); err != nil {
 		t.Fatal(err)
 	}
 	if rec := f.do("GET", "/thermostat/stable.json"); rec.Code != 200 {
