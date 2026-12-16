@@ -82,35 +82,15 @@ func (s *Server) showProducts(w http.ResponseWriter, r *http.Request, status int
 func (s *Server) createProduct(w http.ResponseWriter, r *http.Request) {
 	sess := s.session(r)
 	name, key := strings.TrimSpace(r.PostForm.Get("name")), r.PostForm.Get("public_key")
-	if err := store.CheckProductName(name); err != nil {
-		s.showProducts(w, r, http.StatusBadRequest, err.Error(), name, key)
-		return
-	}
-	if _, err := store.CleanPublicKey(key); err != nil {
-		s.showProducts(w, r, http.StatusBadRequest, err.Error(), name, key)
-		return
-	}
-	if _, err := store.ProductByName(r.Context(), s.db, name); err == nil {
-		s.showProducts(w, r, http.StatusConflict, "There's a product called "+name+" already.", name, key)
-		return
-	}
+	refuse := func(status int, problem string) { s.showProducts(w, r, status, problem, name, key) }
 	group, ok := groupID(r.PostForm.Get("group"))
 	if !ok {
-		s.showProducts(w, r, http.StatusBadRequest, "Pick a group from the list.", name, key)
+		refuse(http.StatusBadRequest, "Pick a group from the list.")
 		return
 	}
-	p, err := store.CreateProduct(r.Context(), s.db, name, key)
-	if err == nil {
-		err = store.Audit(r.Context(), s.db, sess.User.Actor(), "create-product", p.Name, map[string]any{})
-	}
-	if err == nil && group != 0 {
-		// A group deleted meanwhile leaves the product in none.
-		if _, err = store.SetProductGroup(r.Context(), s.db, p, group, sess.User.Actor()); errors.Is(err, store.ErrNotFound) {
-			err = nil
-		}
-	}
+	p, err := store.CreateProduct(r.Context(), s.db, name, key, group, sess.User.Actor())
 	if err != nil {
-		s.pageError(w, r, sess, err)
+		s.formFailed(w, r, err, refuse)
 		return
 	}
 	s.log.Info("product created", "product", p.Name, "by", sess.User.Actor())
@@ -276,14 +256,8 @@ func (s *Server) setToken(w http.ResponseWriter, r *http.Request) {
 		s.showProduct(w, r, p, http.StatusBadRequest, "Tick the box to stop requiring a token.", "", "access")
 		return
 	}
-	err := store.SetDeviceToken(r.Context(), s.db, p, token, sess.User.Actor())
-	var bad *store.BadInput
-	if errors.As(err, &bad) {
-		s.showProduct(w, r, p, http.StatusBadRequest, bad.Error(), "", "access")
-		return
-	}
-	if err != nil {
-		s.pageError(w, r, sess, err)
+	if err := store.SetDeviceToken(r.Context(), s.db, p, token, sess.User.Actor()); err != nil {
+		s.formFailed(w, r, err, func(status int, problem string) { s.showProduct(w, r, p, status, problem, "", "access") })
 		return
 	}
 	redirect(w, r, "/admin/products/"+p.Name+"?tab=access", message)
@@ -296,59 +270,18 @@ func (s *Server) setInstallPage(w http.ResponseWriter, r *http.Request) {
 	if p == nil {
 		return
 	}
-	sess := s.session(r)
-	page := p.Install
-	var action, message string
-	switch r.PostForm.Get("action") {
-	case "on":
-		action, message = "public-install-on", "The public install page is on: anyone with its link can install "+p.Name+"."
-		if !page.On() {
-			page.Slug = store.NewInstallSlug()
-		}
-	case "off":
-		action, message = "public-install-off", "The public install page is off; its link no longer works."
-		page.Slug = ""
-	case "new-link":
-		if !page.On() {
-			s.showProduct(w, r, p, http.StatusBadRequest, "Switch the public install page on first.", "", "access")
-			return
-		}
-		action, message = "public-install-new-link", "The public install page has a new link; the old one no longer works."
-		page.Slug = store.NewInstallSlug()
-	case "offer":
-		action, message = "public-install-offer", "The public install page offers what you chose."
-		kind, value, _ := strings.Cut(r.PostForm.Get("offer"), ":")
-		switch kind {
-		case "channel":
-			if !store.ValidChannel(value) {
-				s.showProduct(w, r, p, http.StatusBadRequest, "That isn't a channel name.", "", "access")
-				return
-			}
-			page.Channel, page.ReleaseID = value, 0
-		case "release":
-			id, err := strconv.ParseInt(value, 10, 64)
-			if err != nil || id <= 0 {
-				s.showProduct(w, r, p, http.StatusBadRequest, "Choose a release to offer.", "", "access")
-				return
-			}
-			page.ReleaseID = id
-		default:
-			s.showProduct(w, r, p, http.StatusBadRequest, "Choose what the page offers.", "", "access")
-			return
-		}
-	default:
-		s.showProduct(w, r, p, http.StatusBadRequest, "The form asked for nothing the server knows.", "", "access")
-		return
-	}
-	err := store.SetInstallPage(r.Context(), s.db, p, page, sess.User.Actor(), action)
-	if errors.Is(err, store.ErrNotFound) {
-		s.showProduct(w, r, p, http.StatusBadRequest, "That release isn't one of "+p.Name+"'s.", "", "access")
-		return
-	}
+	action := r.PostForm.Get("action")
+	err := store.UpdateInstallPage(r.Context(), s.db, p, action, r.PostForm.Get("offer"), s.session(r).User.Actor())
 	if err != nil {
-		s.pageError(w, r, sess, err)
+		s.formFailed(w, r, err, func(status int, problem string) { s.showProduct(w, r, p, status, problem, "", "access") })
 		return
 	}
+	message := map[string]string{
+		"on":       "The public install page is on: anyone with its link can install " + p.Name + ".",
+		"off":      "The public install page is off; its link no longer works.",
+		"new-link": "The public install page has a new link; the old one no longer works.",
+		"offer":    "The public install page offers what you chose.",
+	}[action]
 	redirect(w, r, "/admin/products/"+p.Name+"?tab=access", message)
 }
 
@@ -402,12 +335,13 @@ func (s *Server) adminUpload(w http.ResponseWriter, r *http.Request) {
 
 // release returns the release the path names, of product p, or answers 404.
 func (s *Server) release(w http.ResponseWriter, r *http.Request, p *store.Product) *store.Release {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	id, ok := positiveID(r.PathValue("id"))
 	var rel *store.Release
-	if err == nil {
+	err := store.ErrNotFound
+	if ok {
 		rel, err = store.ReleaseByID(r.Context(), s.db, p.ID, id)
 	}
-	if err != nil && (errors.Is(err, store.ErrNotFound) || errors.Is(err, strconv.ErrSyntax) || errors.Is(err, strconv.ErrRange)) {
+	if errors.Is(err, store.ErrNotFound) {
 		s.renderError(w, s.session(r), http.StatusNotFound, p.Name+" has no such release.")
 		return nil
 	}
@@ -540,8 +474,8 @@ type keyData struct {
 
 func (s *Server) createKey(w http.ResponseWriter, r *http.Request) {
 	if p := s.adminProduct(w, r); p != nil {
-		s.createAPIKey(w, r, store.ProductKeys(p), "/admin/products/"+p.Name+"?tab=access", func(problem string) {
-			s.showProduct(w, r, p, http.StatusBadRequest, problem, "", "access")
+		s.createAPIKey(w, r, store.ProductKeys(p), "/admin/products/"+p.Name+"?tab=access", func(status int, problem string) {
+			s.showProduct(w, r, p, status, problem, "", "access")
 		})
 	}
 }
@@ -554,16 +488,11 @@ func (s *Server) revokeKey(w http.ResponseWriter, r *http.Request) {
 
 // createAPIKey makes an API key for owner from the form and shows it once; refuse shows the form's
 // page again with a problem. back is where the key page's Done goes.
-func (s *Server) createAPIKey(w http.ResponseWriter, r *http.Request, owner store.KeyOwner, back string, refuse func(problem string)) {
+func (s *Server) createAPIKey(w http.ResponseWriter, r *http.Request, owner store.KeyOwner, back string, refuse func(status int, problem string)) {
 	sess := s.session(r)
 	key, info, err := store.CreateAPIKey(r.Context(), s.db, owner, r.PostForm.Get("name"), r.PostForm.Get("channels"), sess.User.Actor())
-	var bad *store.BadInput
-	if errors.As(err, &bad) {
-		refuse(bad.Error())
-		return
-	}
 	if err != nil {
-		s.pageError(w, r, sess, err)
+		s.formFailed(w, r, err, refuse)
 		return
 	}
 	s.log.Info("API key created", "for", owner.Describe(), "key", info.ID, "name", info.Name, "by", sess.User.Actor())

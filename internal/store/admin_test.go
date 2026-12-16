@@ -27,7 +27,7 @@ func testProduct(t *testing.T, db *sql.DB, name string) *Product {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := CreateProduct(ctx, db, name, string(pem))
+	p, err := CreateProduct(ctx, db, name, string(pem), 0, "test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -270,3 +270,58 @@ func TestDeviceTokens(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+func TestCreateProductChecksAndAudits(t *testing.T) {
+	db := testDB(t)
+	lamps, _ := CreateGroup(ctx, db, "Lamps", "", "Ann")
+	var bad *BadInput
+	var refused *Refused
+	if _, err := CreateProduct(ctx, db, "No Caps", "", 0, "Ann"); !errors.As(err, &bad) {
+		t.Errorf("a bad name: %v", err)
+	}
+	if _, err := CreateProduct(ctx, db, "admin", "", 0, "Ann"); !errors.As(err, &bad) {
+		t.Errorf("a reserved name: %v", err)
+	}
+	p, err := CreateProduct(ctx, db, " lamp-r1 ", "", lamps.ID, "Ann")
+	if err != nil || p.Name != "lamp-r1" || p.GroupID != lamps.ID {
+		t.Fatalf("in a group: %+v %v", p, err)
+	}
+	if _, err := CreateProduct(ctx, db, "lamp-r1", "", 0, "Ann"); !errors.Is(err, ErrProductExists) || !errors.As(err, &refused) {
+		t.Errorf("a name in use: %v", err)
+	}
+	// A group deleted meanwhile leaves the product in none.
+	if p, err := CreateProduct(ctx, db, "lamp-r2", "", 999, "Ann"); err != nil || p.GroupID != 0 {
+		t.Errorf("a missing group: %+v %v", p, err)
+	}
+	entries, _, _ := AuditLog(ctx, db, "lamp-r1", 0, 10)
+	if len(entries) != 1 || entries[0].Action != "create-product" || entries[0].Actor != "Ann" ||
+		!strings.Contains(strings.Join(entries[0].Detail, " "), "Lamps") {
+		t.Errorf("audit %+v", entries)
+	}
+}
+
+func TestRecordFlash(t *testing.T) {
+	db := testDB(t)
+	p := testProduct(t, db, "thermostat")
+	release(t, db, p, "stable", "1.0.0", sha('a'))
+	channels, _ := Channels(ctx, db, p.ID)
+	id := channels[0].Current.ID
+	var bad *BadInput
+	for _, f := range []Flash{{Result: "maybe"}, {Result: "ok", MAC: "nope"}, {Result: "ok", Chip: "ESP32\n"},
+		{Result: "failed", Error: strings.Repeat("x", 301)}} {
+		if err := RecordFlash(ctx, db, p, id, f, "Ann"); !errors.As(err, &bad) {
+			t.Errorf("%+v: %v", f, err)
+		}
+	}
+	if err := RecordFlash(ctx, db, p, id+100, Flash{Result: "ok"}, "Ann"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("an unknown release: %v", err)
+	}
+	if err := RecordFlash(ctx, db, p, id, Flash{Result: "ok", Chip: "ESP32-S3", MAC: "AA:BB:CC:DD:EE:FF"}, "Ann"); err != nil {
+		t.Fatal(err)
+	}
+	entries, _, _ := AuditLog(ctx, db, "thermostat", 0, 10)
+	if d := strings.Join(entries[0].Detail, " "); entries[0].Action != "flash-device" || !strings.Contains(d, "aa:bb:cc:dd:ee:ff") ||
+		!strings.Contains(d, "1.0.0") {
+		t.Errorf("audit %+v", entries[0])
+	}
+}

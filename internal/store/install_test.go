@@ -2,6 +2,8 @@ package store
 
 import (
 	"errors"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -26,12 +28,19 @@ func TestInstallPage(t *testing.T) {
 	}
 
 	// On, following stable.
-	slug := NewInstallSlug()
-	if len(slug) != 32 || slug == NewInstallSlug() {
-		t.Fatalf("slug %q", slug)
+	if s := NewInstallSlug(); len(s) != 32 || s == NewInstallSlug() {
+		t.Fatalf("slug %q", s)
 	}
-	if err := SetInstallPage(ctx, db, p, InstallPage{Slug: slug, Channel: "stable"}, "Ann", "public-install-on"); err != nil {
+	var bad *BadInput
+	if err := UpdateInstallPage(ctx, db, p, "new-link", "", "Ann"); !errors.As(err, &bad) {
+		t.Errorf("a new link while off: %v", err)
+	}
+	if err := UpdateInstallPage(ctx, db, p, "on", "", "Ann"); err != nil {
 		t.Fatal(err)
+	}
+	slug := p.Install.Slug
+	if err := UpdateInstallPage(ctx, db, p, "on", "", "Ann"); err != nil || p.Install.Slug != slug {
+		t.Errorf("on again changed the link: %v", err)
 	}
 	got, err = ProductByInstallSlug(ctx, db, slug)
 	if err != nil || got.Name != "thermostat" || got.Install.Slug != slug {
@@ -49,8 +58,12 @@ func TestInstallPage(t *testing.T) {
 	}
 
 	// Another channel, then a pinned release.
-	page := InstallPage{Slug: slug, Channel: "beta"}
-	if err := SetInstallPage(ctx, db, p, page, "Ann", "public-install-offer"); err != nil {
+	for _, offer := range []string{"", "channel:no spaces", "release:abc", "release:0", "other:1"} {
+		if err := UpdateInstallPage(ctx, db, p, "offer", offer, "Ann"); !errors.As(err, &bad) {
+			t.Errorf("offer %q: %v", offer, err)
+		}
+	}
+	if err := UpdateInstallPage(ctx, db, p, "offer", "channel:beta", "Ann"); err != nil {
 		t.Fatal(err)
 	}
 	if r, _ := OfferedRelease(ctx, db, p); r.Version != "1.2.0-beta.1" {
@@ -65,8 +78,9 @@ func TestInstallPage(t *testing.T) {
 			}
 		}
 	}
-	page = InstallPage{Slug: slug, Channel: "stable", ReleaseID: old.ID}
-	if err := SetInstallPage(ctx, db, p, page, "Ann", "public-install-offer"); err != nil {
+	UpdateInstallPage(ctx, db, p, "offer", "channel:stable", "Ann")
+	pin := "release:" + strconv.FormatInt(old.ID, 10)
+	if err := UpdateInstallPage(ctx, db, p, "offer", pin, "Ann"); err != nil {
 		t.Fatal(err)
 	}
 	if r, _ := OfferedRelease(ctx, db, p); r.Version != "1.0.0" {
@@ -74,12 +88,11 @@ func TestInstallPage(t *testing.T) {
 	}
 	// Another product's release can't be pinned.
 	other := testProduct(t, db, "heater")
-	if err := SetInstallPage(ctx, db, other, InstallPage{Slug: NewInstallSlug(), Channel: "stable", ReleaseID: old.ID},
-		"Ann", "public-install-on"); !errors.Is(err, ErrNotFound) {
+	if err := UpdateInstallPage(ctx, db, other, "offer", pin, "Ann"); !errors.As(err, &bad) || !strings.Contains(err.Error(), "heater") {
 		t.Errorf("pinning another product's release: %v", err)
 	}
-	if err := SetInstallPage(ctx, db, p, InstallPage{Slug: "x", Channel: "stable"}, "Ann", "public-install-on"); err == nil {
-		t.Error("a malformed link was stored")
+	if err := UpdateInstallPage(ctx, db, p, "sideways", "", "Ann"); !errors.As(err, &bad) {
+		t.Errorf("an unknown action: %v", err)
 	}
 
 	// The pinned release can't be deleted while the page is on.
@@ -88,8 +101,7 @@ func TestInstallPage(t *testing.T) {
 		t.Errorf("deleting the offered release: %v", err)
 	}
 	// Off: the settings stay, and deleting the pinned release makes the page follow stable again.
-	page.Slug = ""
-	if err := SetInstallPage(ctx, db, p, page, "Ann", "public-install-off"); err != nil {
+	if err := UpdateInstallPage(ctx, db, p, "off", "", "Ann"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := ProductByInstallSlug(ctx, db, slug); !errors.Is(err, ErrNotFound) {
@@ -105,8 +117,8 @@ func TestInstallPage(t *testing.T) {
 
 	var audits int
 	db.QueryRow(`SELECT count(*) FROM audit_log WHERE action LIKE 'public-install-%' AND product = 'thermostat'`).Scan(&audits)
-	if audits != 4 {
-		t.Errorf("%d audit entries, want 4", audits)
+	if audits != 6 { // on twice, three offers, off; refusals leave none
+		t.Errorf("%d audit entries, want 6", audits)
 	}
 	if CheckProductName("install") == nil {
 		t.Error("install can be a product name")

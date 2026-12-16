@@ -44,7 +44,7 @@ func TestCreatingAProduct(t *testing.T) {
 	expectPage(t, b.post("/admin/products", url.Values{"name": {"heater"}, "public_key": {"not a key"}}),
 		http.StatusBadRequest, "The Public Key", "value=\"heater\"")
 	expectPage(t, b.post("/admin/products", url.Values{"name": {"thermostat"}, "public_key": {key}}),
-		http.StatusConflict, "There&#39;s a product called thermostat already.")
+		http.StatusConflict, "There&#39;s a product with that name already.")
 
 	expectRedirect(t, b.post("/admin/products", url.Values{"name": {"heater"}, "public_key": {key}}), "/admin/products/heater?tab=upload")
 	expectPage(t, b.get("/admin/products/heater?tab=upload"), 200, "Created heater.", "Upload a release")
@@ -103,8 +103,9 @@ func TestProductGroups(t *testing.T) {
 	if groups, _ := store.Groups(context.Background(), f.s.db); len(groups) != 0 {
 		t.Errorf("groups left: %+v", groups)
 	}
-	if n := auditCount(t, f.s, "set-group", localActor); n != 4 {
-		t.Errorf("%d set-group entries in the audit log, want 4", n)
+	// Creating a product in a group is one create-product entry naming the group.
+	if n := auditCount(t, f.s, "set-group", localActor); n != 3 {
+		t.Errorf("%d set-group entries in the audit log, want 3", n)
 	}
 
 	// Group forms need the CSRF token like every other form.
@@ -206,7 +207,7 @@ func TestUploadPromoteMakeCurrentAndDelete(t *testing.T) {
 		t.Error("deleting isn't in the audit log")
 	}
 	// Another product's release can't be reached through this product.
-	store.CreateProduct(context.Background(), f.s.db, "heater", publicPEM(t, newKey(t)))
+	store.CreateProduct(context.Background(), f.s.db, "heater", publicPEM(t, newKey(t)), 0, "test")
 	expectPage(t, b.get("/admin/products/heater/releases/"+stableOne), http.StatusNotFound)
 	expectPage(t, b.post("/admin/products/heater/releases/"+stableOne+"/current", nil), http.StatusNotFound)
 	if f.current("stable") != "1.0.0" {
@@ -313,7 +314,7 @@ func TestAPIKeyForm(t *testing.T) {
 	}
 	id := key[6:18]
 	// Revoking through another product's page doesn't work.
-	store.CreateProduct(context.Background(), f.s.db, "heater", publicPEM(t, newKey(t)))
+	store.CreateProduct(context.Background(), f.s.db, "heater", publicPEM(t, newKey(t)), 0, "test")
 	expectPage(t, b.post("/admin/products/heater/keys/"+id+"/revoke", nil), http.StatusNotFound)
 	expectRedirect(t, b.post("/admin/products/thermostat/keys/"+id+"/revoke", nil), "/admin/products/thermostat?tab=access")
 	f.expect(f.post("thermostat", key, part{"channel", "stable"}), http.StatusUnauthorized, "unauthorized")

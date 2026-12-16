@@ -167,7 +167,7 @@ func TestJournalModes(t *testing.T) {
 		if got := journalMode(t, db); got != "delete" {
 			t.Errorf("journal mode %q, want delete", got)
 		}
-		if err := Audit(ctx, db, "test", "test", "", nil); err != nil {
+		if err := audit(ctx, db, "test", "test", "", nil); err != nil {
 			t.Fatal(err)
 		}
 	}

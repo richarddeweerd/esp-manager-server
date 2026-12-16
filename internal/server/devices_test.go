@@ -32,7 +32,7 @@ func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	s, _ := newServer(t)
 	ctx := context.Background()
-	p, err := store.CreateProduct(ctx, s.db, "thermostat", testPublicKey(t))
+	p, err := store.CreateProduct(ctx, s.db, "thermostat", testPublicKey(t), 0, "test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +188,7 @@ func TestNotFound(t *testing.T) {
 
 func TestAnImageIsOnlyServedForItsOwnProduct(t *testing.T) {
 	f := newFixture(t)
-	other, err := store.CreateProduct(context.Background(), f.s.db, "heater", testPublicKey(t))
+	other, err := store.CreateProduct(context.Background(), f.s.db, "heater", testPublicKey(t), 0, "test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -306,7 +306,7 @@ func TestProductNames(t *testing.T) {
 			t.Errorf("%q accepted", bad)
 		}
 	}
-	if _, err := store.CreateProduct(context.Background(), newFixture(t).s.db, "api", testPublicKey(t)); err == nil {
+	if _, err := store.CreateProduct(context.Background(), newFixture(t).s.db, "api", testPublicKey(t), 0, "test"); err == nil {
 		t.Error("a product called api was created")
 	}
 }

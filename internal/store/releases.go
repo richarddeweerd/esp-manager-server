@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/richarddeweerd/esp-manager-server/internal/manifest"
@@ -179,9 +181,38 @@ type execer interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
 
-// Audit records who did what, for the audit log.
-func Audit(ctx context.Context, db *sql.DB, actor, action, product string, detail map[string]any) error {
-	return audit(ctx, db, actor, action, product, detail)
+// RecordLogin records in the audit log that actor logged in, by method.
+func RecordLogin(ctx context.Context, db *sql.DB, actor, method string) error {
+	return audit(ctx, db, actor, "login", "", map[string]any{"method": method})
+}
+
+var macAddress = regexp.MustCompile(`^[0-9a-f]{2}(:[0-9a-f]{2}){5}$`)
+
+// Flash is what the install page reports after installing a release on a board: Result "ok" or
+// "failed", the board's chip and MAC address as esptool-js read them, and the error when it
+// failed.
+type Flash struct {
+	Result, Chip, MAC, Error string
+}
+
+// RecordFlash records in the audit log what the install page did with the product's release
+// releaseID. A report that isn't valid is a *BadInput, an unknown release ErrNotFound.
+func RecordFlash(ctx context.Context, db *sql.DB, product *Product, releaseID int64, f Flash, actor string) error {
+	f.MAC = strings.ToLower(f.MAC)
+	if (f.Result != "ok" && f.Result != "failed") || len(f.Chip) > 32 || !printable(f.Chip) ||
+		(f.MAC != "" && !macAddress.MatchString(f.MAC)) || len(f.Error) > 300 || !printable(f.Error) {
+		return badInput("result, chip, mac or error isn't valid")
+	}
+	rel, err := ReleaseByID(ctx, db, product.ID, releaseID)
+	if err != nil {
+		return err
+	}
+	detail := map[string]any{"channel": rel.Channel, "version": rel.Version, "sha256": rel.SHA256,
+		"result": f.Result, "chip": f.Chip, "mac": f.MAC}
+	if f.Error != "" {
+		detail["error"] = f.Error
+	}
+	return audit(ctx, db, actor, "flash-device", product.Name, detail)
 }
 
 func audit(ctx context.Context, db execer, actor, action, product string, detail map[string]any) error {

@@ -127,11 +127,10 @@ func TestTheAuditLogPage(t *testing.T) {
 	b.login()
 	f.upload(newRelease("1.0.0", "image one"), "stable")
 	ctx := context.Background()
-	heater, err := store.CreateProduct(ctx, f.s.db, "heater", publicPEM(t, f.signer))
+	heater, err := store.CreateProduct(ctx, f.s.db, "heater", publicPEM(t, f.signer), 0, "Ann <ann@example.com>")
 	if err != nil {
 		t.Fatal(err)
 	}
-	store.Audit(ctx, f.s.db, "Ann <ann@example.com>", "create-product", heater.Name, map[string]any{})
 
 	page := b.get("/admin/audit")
 	expectPage(t, page, http.StatusOK, "Audit log", ">upload<", "create-product", "Ann &lt;ann@example.com&gt;",
@@ -145,11 +144,13 @@ func TestTheAuditLogPage(t *testing.T) {
 
 	// More than a page: the first page links to the next, which starts where it left off.
 	for i := range auditPageSize + 5 {
-		store.Audit(ctx, f.s.db, "Ann", "test-entry", "heater", map[string]any{"n": i})
+		if err := store.UpdateInstallPage(ctx, f.s.db, heater, "offer", fmt.Sprintf("channel:ch-%03d", i), "Ann"); err != nil {
+			t.Fatal(err)
+		}
 	}
 	first := b.get("/admin/audit?product=heater").Body.String()
-	if strings.Count(first, "test-entry") != auditPageSize {
-		t.Errorf("the first page has %d entries", strings.Count(first, "test-entry"))
+	if strings.Count(first, "public-install-offer") != auditPageSize {
+		t.Errorf("the first page has %d entries", strings.Count(first, "public-install-offer"))
 	}
 	i := strings.Index(first, `href="/admin/audit?before=`)
 	if i < 0 {
@@ -161,7 +162,7 @@ func TestTheAuditLogPage(t *testing.T) {
 		t.Errorf("the next page forgets the product: %s", link)
 	}
 	second := b.get(link).Body.String()
-	if !strings.Contains(second, "n: 4") || strings.Contains(second, fmt.Sprintf("n: %d", auditPageSize+4)) ||
+	if !strings.Contains(second, "ch-004") || strings.Contains(second, fmt.Sprintf("ch-%03d", auditPageSize+4)) ||
 		!strings.Contains(second, "create-product") {
 		t.Error("the second page doesn't continue from the first")
 	}

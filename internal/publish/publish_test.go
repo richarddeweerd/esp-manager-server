@@ -67,7 +67,7 @@ func newFixture(t *testing.T) *fixture {
 	t.Cleanup(func() { db.Close() })
 	signer, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	der, _ := x509.MarshalPKIXPublicKey(&signer.PublicKey)
-	product, err := store.CreateProduct(ctx, db, "thermostat", string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})))
+	product, err := store.CreateProduct(ctx, db, "thermostat", string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})), 0, "test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +189,7 @@ func TestPublishChecksInOrder(t *testing.T) {
 	refusal(t, err, "factory-invalid")
 
 	// Without a key in effect nothing is published.
-	bare, _ := store.CreateProduct(ctx, f.p.DB, "bare", "")
+	bare, _ := store.CreateProduct(ctx, f.p.DB, "bare", "", 0, "test")
 	_, err = f.p.Publish(ctx, Upload{Product: bare, Channel: "stable", Manifest: m, Image: f.file("one")})
 	refusal(t, err, "no-public-key")
 

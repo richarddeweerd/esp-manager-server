@@ -28,12 +28,12 @@ func newPublicKey(t *testing.T) string {
 func TestGroupPublicKeys(t *testing.T) {
 	db := testDB(t)
 	own := testProduct(t, db, "lamp-own")
-	bare, err := CreateProduct(ctx, db, "lamp-r1", "  ")
+	bare, err := CreateProduct(ctx, db, "lamp-r1", "  ", 0, "test")
 	if err != nil || bare.PublicKeyPEM != "" {
 		t.Fatalf("a product without a key: %+v %v", bare, err)
 	}
 	var bad *BadInput
-	if _, err := CreateProduct(ctx, db, "lamp-bad", "not a key"); !errors.As(err, &bad) || !strings.Contains(err.Error(), "Public Key") {
+	if _, err := CreateProduct(ctx, db, "lamp-bad", "not a key", 0, "test"); !errors.As(err, &bad) || !strings.Contains(err.Error(), "Public Key") {
 		t.Errorf("a broken key: %v", err)
 	}
 	effect := func(p *Product) KeyInEffect {
@@ -124,8 +124,8 @@ func TestChangingPublicKeys(t *testing.T) {
 	if _, err := ChangeGroupKey(ctx, db, lamps.ID, first, true, "Ann"); err != nil {
 		t.Fatal(err)
 	}
-	r1, _ := CreateProduct(ctx, db, "lamp-r1", "")
-	r2, _ := CreateProduct(ctx, db, "lamp-r2", "")
+	r1, _ := CreateProduct(ctx, db, "lamp-r1", "", 0, "test")
+	r2, _ := CreateProduct(ctx, db, "lamp-r2", "", 0, "test")
 	own := testProduct(t, db, "lamp-own")
 	for _, p := range []*Product{r1, r2, own} {
 		if _, err := SetProductGroup(ctx, db, p, lamps.ID, "Ann"); err != nil {
@@ -155,7 +155,7 @@ func TestChangingPublicKeys(t *testing.T) {
 	ChangeProductKey(ctx, db, r1, "", true, "Ann")
 	// A group without a key: setting one needs no confirmation.
 	heaters, _ := CreateGroup(ctx, db, "Heaters", "", "Ann")
-	h1, _ := CreateProduct(ctx, db, "heater-r1", "")
+	h1, _ := CreateProduct(ctx, db, "heater-r1", "", 0, "test")
 	SetProductGroup(ctx, db, h1, heaters.ID, "Ann")
 	if c, err := ChangeGroupKey(ctx, db, heaters.ID, first, false, "Ann"); err != nil || !c.Applied || c.NeedsConfirmation() ||
 		strings.Join(c.Products, ",") != "heater-r1" {

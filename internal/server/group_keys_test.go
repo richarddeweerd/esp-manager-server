@@ -16,7 +16,7 @@ import (
 func TestUploadsUseTheGroupsPublicKey(t *testing.T) {
 	f := newUploadFixture(t)
 	ctx := context.Background()
-	lamp, err := store.CreateProduct(ctx, f.s.db, "lamp-r1", "")
+	lamp, err := store.CreateProduct(ctx, f.s.db, "lamp-r1", "", 0, "test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +166,7 @@ func TestGroupAPIKeyUploads(t *testing.T) {
 	ctx := context.Background()
 	lamps, _ := store.CreateGroup(ctx, f.s.db, "Lamps", "", "test")
 	store.ChangeGroupKey(ctx, f.s.db, lamps.ID, publicPEM(t, f.signer), true, "test")
-	lamp, _ := store.CreateProduct(ctx, f.s.db, "lamp-r1", "")
+	lamp, _ := store.CreateProduct(ctx, f.s.db, "lamp-r1", "", 0, "test")
 	store.SetProductGroup(ctx, f.s.db, lamp, lamps.ID, "test")
 	key, _, err := store.CreateAPIKey(ctx, f.s.db, store.GroupKeys(lamps), "ci", "beta", "test")
 	if err != nil {
