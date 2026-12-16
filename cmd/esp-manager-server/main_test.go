@@ -107,7 +107,7 @@ func TestServeStartsOnAnEmptyVolume(t *testing.T) {
 		t.Fatal("serve didn't stop")
 	}
 	out := stdout.String()
-	for _, want := range []string{`"msg":"starting"`, `"schema_version":4`, `"local_login":true`,
+	for _, want := range []string{`"msg":"starting"`, `"schema_version":5`, `"local_login":true`,
 		`"oidc_login":false`, `"msg":"stopped"`} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the log lacks %s:\n%s", want, out)
@@ -262,10 +262,28 @@ func TestManagementCommands(t *testing.T) {
 		t.Error("set-group without a group")
 	}
 
+	// A product without its own key uses its group's, and keeps it when it leaves.
+	if code, out, errOut := cmd("", "add-product", "thermostat-r2"); code != exitOK || !strings.Contains(out, "added thermostat-r2") {
+		t.Errorf("add-product without a key: %d %q %q", code, out, errOut)
+	}
+	if code, _, errOut := cmd("", "set-group-key", "nothing", key); code != exitFailed || !strings.Contains(errOut, `no group "nothing"`) {
+		t.Errorf("set-group-key for an unknown group: %d %q", code, errOut)
+	}
+	if code, out, errOut := cmd("", "set-group-key", "Thermostats", key); code != exitOK || !strings.Contains(out, "use ") {
+		t.Errorf("set-group-key: %d %q %q", code, out, errOut)
+	}
+	if code, _, errOut := cmd("", "set-group-key", "Thermostats", key); code != exitFailed || !strings.Contains(errOut, "already") {
+		t.Errorf("set-group-key twice: %d %q", code, errOut)
+	}
+	cmd("", "set-group", "thermostat-r2", "Thermostats")
+	if code, out, _ := cmd("", "set-group", "thermostat-r2", "-"); code != exitOK || !strings.Contains(out, "keeps its old group's Public Key") {
+		t.Errorf("leaving the group: %d %q", code, out)
+	}
+
 	var actions int
 	db.QueryRow(`SELECT count(*) FROM audit_log WHERE actor = 'command line'`).Scan(&actions)
-	if actions != 7 {
-		t.Errorf("%d audit entries, want 7 (product, key, token, revoke, group, set-group twice)", actions)
+	if actions != 11 {
+		t.Errorf("%d audit entries, want 11 (product, key, token, revoke, group, set-group twice, product, group key, set-group twice)", actions)
 	}
 }
 

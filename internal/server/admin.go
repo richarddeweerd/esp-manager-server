@@ -76,8 +76,8 @@ func (s *Server) createProduct(w http.ResponseWriter, r *http.Request) {
 		s.showProducts(w, r, http.StatusBadRequest, err.Error(), name, key)
 		return
 	}
-	if _, err := manifest.ParsePublicKey(key); err != nil {
-		s.showProducts(w, r, http.StatusBadRequest, "The Public Key: "+err.Error(), name, key)
+	if _, err := store.CleanPublicKey(key); err != nil {
+		s.showProducts(w, r, http.StatusBadRequest, err.Error(), name, key)
 		return
 	}
 	if _, err := store.ProductByName(r.Context(), s.db, name); err == nil {
@@ -147,6 +147,9 @@ type productData struct {
 	// InstallsOffered counts boards installed from the public page with the offered release,
 	// InstallsAll with any.
 	InstallsOffered, InstallsAll store.Counts
+	// Key is the Public Key the product's uploads are checked against; KeyFingerprint names it.
+	Key            store.KeyInEffect
+	KeyFingerprint string
 }
 
 func (s *Server) productPage(w http.ResponseWriter, r *http.Request) {
@@ -204,6 +207,11 @@ func (s *Server) showProduct(w http.ResponseWriter, r *http.Request, p *store.Pr
 	if p.Install.On() {
 		d.InstallURL = d.PublicURL + "/install/" + p.Install.Slug
 	}
+	if d.Key, err = p.KeyInEffect(r.Context(), s.db); err != nil {
+		s.pageError(w, r, sess, err)
+		return
+	}
+	d.KeyFingerprint = store.KeyFingerprint(d.Key.PEM)
 	for id, c := range installs {
 		if offer != nil && id == strconv.FormatInt(offer.ID, 10) {
 			d.InstallsOffered = c

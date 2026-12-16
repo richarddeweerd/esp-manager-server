@@ -7,7 +7,8 @@
 <details class="panel group" open>
 <summary><h2>{{if .Group}}{{.Group.Name}}{{else}}No group{{end}}</h2>
   <span class="muted">{{len .Products}} product{{if ne (len .Products) 1}}s{{end}} · {{.Fetches}} Manifest fetches in 30 days</span></summary>
-{{if .Group}}{{if .Group.Description}}<p class="muted">{{.Group.Description}}</p>{{end}}{{end}}
+{{if .Group}}{{if .Group.Description}}<p class="muted">{{.Group.Description}}</p>{{end}}
+{{if .Group.PublicKeyPEM}}<p class="muted">Public Key <code>{{fingerprint .Group.PublicKeyPEM}}</code>, for its products without their own.</p>{{end}}{{end}}
 {{if .Products}}
 <table>
 <thead><tr><th>Product</th><th>Channels</th><th class="num" title="Manifest fetches in the last 30 days">Fetches</th><th>Device token</th><th>Created</th></tr></thead>
@@ -32,6 +33,15 @@
     <input type="text" id="group-description-{{.ID}}" name="description" value="{{.Description}}" maxlength="200"></div>
   <button class="btn">Save group</button>
 </form>
+{{if not .PublicKeyPEM}}
+<form method="post" action="/admin/groups/{{.ID}}/key">
+  <input type="hidden" name="csrf" value="{{$csrf}}">
+  <div class="field"><label for="group-key-{{.ID}}">Public Key</label>
+    <textarea id="group-key-{{.ID}}" name="public_key" required placeholder="-----BEGIN PUBLIC KEY-----"></textarea>
+    <small>Used by the group's products that have no Public Key of their own, now and later. Uploads to them must be signed with its Signing Key.</small></div>
+  <button class="btn">Set the group's Public Key</button>
+</form>
+{{end}}
 <form method="post" action="/admin/groups/{{.ID}}/delete">
   <input type="hidden" name="csrf" value="{{$csrf}}">
   <button class="btn secondary">Delete group</button>
@@ -58,15 +68,15 @@
     {{$picked := .Data.Group}}{{range .Data.Groups}}<option value="{{.ID}}"{{if eq .ID $picked}} selected{{end}}>{{.Name}}</option>{{end}}
     </select></div>{{end}}
   <div class="field"><label for="public_key">Public Key</label>
-    <textarea id="public_key" name="public_key" required placeholder="-----BEGIN PUBLIC KEY-----">{{.Data.PublicKey}}</textarea>
-    <small>The ECDSA P-256 key the sketch passes to <code>setPublicKey()</code>. Every upload must be signed with its Signing Key.</small></div>
+    <textarea id="public_key" name="public_key" placeholder="-----BEGIN PUBLIC KEY-----">{{.Data.PublicKey}}</textarea>
+    <small>The ECDSA P-256 key the sketch passes to <code>setPublicKey()</code>. Every upload must be signed with its Signing Key. Leave it empty to use the group's Public Key.</small></div>
   <button class="btn">Create product</button>
 </form>
 </div>
 
 <div class="panel">
 <h2>New group</h2>
-<p class="muted">Groups keep this list readable, for instance one group per device family with a product for each hardware revision. They don't change devices' addresses, tokens or API keys.</p>
+<p class="muted">Groups keep this list readable, for instance one group per device family with a product for each hardware revision. A group can hold a Public Key for its products that have none of their own. Groups don't change devices' addresses or tokens.</p>
 <form method="post" action="/admin/groups">
   <input type="hidden" name="csrf" value="{{$csrf}}">
   <div class="field"><label for="new-group-name">Name</label>
