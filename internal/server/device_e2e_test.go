@@ -45,7 +45,7 @@ func TestADeviceInstallsASignedReleaseThroughATLSProxy(t *testing.T) {
 	s, _ := newServer(t)
 	s.cfg.TrustedProxies = []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}
 	ctx := context.Background()
-	p, err := store.CreateProduct(ctx, s.db, "thermostat", string(publicPEM))
+	p, err := store.CreateProduct(ctx, s.db, "thermostat", string(publicPEM), 0, "test")
 	if err != nil {
 		t.Fatal(err)
 	}

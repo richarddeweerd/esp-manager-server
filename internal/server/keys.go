@@ -41,9 +41,7 @@ func (s *Server) adminGroup(w http.ResponseWriter, r *http.Request) *store.Group
 // included.
 func (s *Server) createGroupKey(w http.ResponseWriter, r *http.Request) {
 	if g := s.adminGroup(w, r); g != nil {
-		s.createAPIKey(w, r, store.GroupKeys(g), "/admin/products", func(problem string) {
-			s.showProducts(w, r, http.StatusBadRequest, problem, "", "")
-		})
+		s.createAPIKey(w, r, store.GroupKeys(g), "/admin/products", s.refuseOnProducts(w, r))
 	}
 }
 
@@ -99,7 +97,7 @@ func (s *Server) setGroupKey(w http.ResponseWriter, r *http.Request) {
 	}
 	c, err := store.ChangeGroupKey(r.Context(), s.db, g.ID, pem, r.PostForm.Get("confirm") == "1", sess.User.Actor())
 	if err != nil {
-		s.pageError(w, r, sess, err)
+		s.formFailed(w, r, err, s.refuseOnProducts(w, r))
 		return
 	}
 	switch {
@@ -133,7 +131,7 @@ func (s *Server) setProductKey(w http.ResponseWriter, r *http.Request) {
 	stored := p.PublicKeyPEM
 	c, err := store.ChangeProductKey(r.Context(), s.db, p, pem, r.PostForm.Get("confirm") == "1", sess.User.Actor())
 	if err != nil {
-		s.pageError(w, r, sess, err)
+		s.formFailed(w, r, err, func(status int, problem string) { s.showProduct(w, r, p, status, problem, "", "settings") })
 		return
 	}
 	switch {

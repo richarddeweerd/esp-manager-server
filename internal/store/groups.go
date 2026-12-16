@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 	"unicode"
@@ -15,13 +14,6 @@ import (
 const (
 	MaxGroupName        = 64
 	MaxGroupDescription = 200
-)
-
-var (
-	// ErrGroupExists is returned for a group name already in use, whatever its case.
-	ErrGroupExists = errors.New("there's a group with that name already")
-	// ErrGroupNotEmpty is returned when deleting a group that still has products.
-	ErrGroupNotEmpty = errors.New("the group still has products")
 )
 
 // Group is a set of products, shown together in the product list: a device family, say, with a
@@ -35,13 +27,6 @@ type Group struct {
 	PublicKeyPEM string
 	CreatedAt    time.Time
 }
-
-// BadInput is a value a person typed that can't be used; its message says why, in their words.
-type BadInput struct{ msg string }
-
-func (e *BadInput) Error() string { return e.msg }
-
-func badInput(format string, args ...any) error { return &BadInput{msg: fmt.Sprintf(format, args...)} }
 
 // CleanGroup trims a group's name and description and reports why they can't be used, if so.
 func CleanGroup(name, description string) (string, string, error) {
@@ -59,6 +44,7 @@ func CleanGroup(name, description string) (string, string, error) {
 	return name, description, nil
 }
 
+// printable reports whether s is UTF-8 text without control characters.
 func printable(s string) bool {
 	return utf8.ValidString(s) && strings.IndexFunc(s, unicode.IsControl) < 0
 }

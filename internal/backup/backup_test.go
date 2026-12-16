@@ -43,7 +43,7 @@ func dataDir(t *testing.T) (string, *sql.DB, map[string][]byte) {
 	} {
 		p, err := store.ProductByName(ctx, db, r.product)
 		if errors.Is(err, store.ErrNotFound) {
-			p, err = store.CreateProduct(ctx, db, r.product, string(pem))
+			p, err = store.CreateProduct(ctx, db, r.product, string(pem), 0, "test")
 		}
 		if err != nil {
 			t.Fatal(err)

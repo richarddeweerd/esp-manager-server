@@ -10,10 +10,12 @@ All notable changes to esp-manager-server are recorded here. The format follows 
 
 ### Changed
 
+- `add-product` refuses a name in use with a clear message, instead of the database's error, and creating a product in a group from the admin interface is one change with one audit entry (`create-product` naming the group), no longer followed by a `set-group` entry (#25).
 - Internal: the rules for Public Keys live in one place, which the admin pages and the commands share (#21).
 - Internal: product and group API keys are one module; creating and revoking a key and its audit entry are one transaction, and a database failure while creating a key is answered as a server error instead of a refused form (#22).
 - Internal: publishing a release is its own package, `internal/publish`, which the upload API and the admin upload form share, with tests of its own (#23).
 - Internal: the image files are one package, `internal/images`, which owns their layout, their lock, reading them with the size check, and the sweep; backups use its names (#24).
+- Internal: every change in the store checks its input and writes its audit entry in the same transaction; refusals are `BadInput` (400) or `Refused` (409), and the admin pages turn them into answers in one place (#25).
 
 ## [0.5.0] - 2026-12-16
 

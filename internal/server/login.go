@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"net/netip"
 	"strings"
@@ -150,7 +151,7 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request, u *store.U
 		s.pageError(w, r, nil, err)
 		return
 	}
-	if err := store.Audit(r.Context(), s.db, u.Actor(), "login", "", map[string]any{"method": method}); err != nil {
+	if err := store.RecordLogin(r.Context(), s.db, u.Actor(), method); err != nil {
 		s.pageError(w, r, nil, err)
 		return
 	}
@@ -174,6 +175,24 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 func (s *Server) pageError(w http.ResponseWriter, r *http.Request, sess *store.Session, err error) {
 	s.log.ErrorContext(r.Context(), "request failed", "path", r.URL.Path, "error", err.Error())
 	s.renderError(w, sess, http.StatusInternalServerError, "Something went wrong on the server; its log says what.")
+}
+
+// formFailed answers a form whose change the store refused: input it can't use (400) or a change
+// the data doesn't allow (409) goes back to the form's page through refuse, with the store's
+// words; something that doesn't exist (404) gets an error page; anything else is the server's.
+func (s *Server) formFailed(w http.ResponseWriter, r *http.Request, err error, refuse func(status int, problem string)) {
+	var bad *store.BadInput
+	var refused *store.Refused
+	switch {
+	case errors.As(err, &bad):
+		refuse(http.StatusBadRequest, bad.Error())
+	case errors.As(err, &refused):
+		refuse(http.StatusConflict, refused.Error())
+	case errors.Is(err, store.ErrNotFound):
+		s.renderError(w, s.session(r), http.StatusNotFound, "It no longer exists.")
+	default:
+		s.pageError(w, r, s.session(r), err)
+	}
 }
 
 // rateLimit allows a number of events per address in a sliding window.

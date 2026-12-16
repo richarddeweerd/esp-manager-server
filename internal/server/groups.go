@@ -66,7 +66,7 @@ func (s *Server) createGroup(w http.ResponseWriter, r *http.Request) {
 	sess := s.session(r)
 	g, err := store.CreateGroup(r.Context(), s.db, r.PostForm.Get("name"), r.PostForm.Get("description"), sess.User.Actor())
 	if err != nil {
-		s.groupProblem(w, r, sess, err)
+		s.formFailed(w, r, err, s.refuseOnProducts(w, r))
 		return
 	}
 	s.log.Info("group created", "group", g.Name, "by", sess.User.Actor())
@@ -74,51 +74,33 @@ func (s *Server) createGroup(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) updateGroup(w http.ResponseWriter, r *http.Request) {
-	sess := s.session(r)
-	id, ok := groupID(r.PathValue("id"))
-	if !ok || id == 0 {
-		s.renderError(w, sess, http.StatusNotFound, "There's no such group.")
+	g := s.adminGroup(w, r)
+	if g == nil {
 		return
 	}
-	name := r.PostForm.Get("name")
-	if err := store.UpdateGroup(r.Context(), s.db, id, name, r.PostForm.Get("description"), sess.User.Actor()); err != nil {
-		s.groupProblem(w, r, sess, err)
+	err := store.UpdateGroup(r.Context(), s.db, g.ID, r.PostForm.Get("name"), r.PostForm.Get("description"), s.session(r).User.Actor())
+	if err != nil {
+		s.formFailed(w, r, err, s.refuseOnProducts(w, r))
 		return
 	}
 	redirect(w, r, "/admin/products", "Saved the group.")
 }
 
 func (s *Server) deleteGroup(w http.ResponseWriter, r *http.Request) {
-	sess := s.session(r)
-	id, ok := groupID(r.PathValue("id"))
-	if !ok || id == 0 {
-		s.renderError(w, sess, http.StatusNotFound, "There's no such group.")
+	g := s.adminGroup(w, r)
+	if g == nil {
 		return
 	}
-	if err := store.DeleteGroup(r.Context(), s.db, id, sess.User.Actor()); err != nil {
-		s.groupProblem(w, r, sess, err)
+	if err := store.DeleteGroup(r.Context(), s.db, g.ID, s.session(r).User.Actor()); err != nil {
+		s.formFailed(w, r, err, s.refuseOnProducts(w, r))
 		return
 	}
 	redirect(w, r, "/admin/products", "Deleted the group.")
 }
 
-// groupProblem shows why a group change was refused on the product list, or a server error.
-func (s *Server) groupProblem(w http.ResponseWriter, r *http.Request, sess *store.Session, err error) {
-	switch {
-	case errors.Is(err, store.ErrNotFound):
-		s.renderError(w, sess, http.StatusNotFound, "There's no such group.")
-	case errors.Is(err, store.ErrGroupExists):
-		s.showProducts(w, r, http.StatusConflict, "There's a group with that name already.", "", "")
-	case errors.Is(err, store.ErrGroupNotEmpty):
-		s.showProducts(w, r, http.StatusConflict, "Only an empty group can be deleted: move its products to another group, or to none, first.", "", "")
-	default:
-		var bad *store.BadInput
-		if errors.As(err, &bad) {
-			s.showProducts(w, r, http.StatusBadRequest, bad.Error(), "", "")
-			return
-		}
-		s.pageError(w, r, sess, err)
-	}
+// refuseOnProducts shows the product list again with a problem from one of its forms.
+func (s *Server) refuseOnProducts(w http.ResponseWriter, r *http.Request) func(status int, problem string) {
+	return func(status int, problem string) { s.showProducts(w, r, status, problem, "", "") }
 }
 
 func (s *Server) setGroup(w http.ResponseWriter, r *http.Request) {

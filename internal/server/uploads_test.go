@@ -55,7 +55,7 @@ func newUploadFixture(t *testing.T) *uploadFixture {
 	s.cfg.MaxImageSize = 64 << 10
 	f := &uploadFixture{t: t, s: s, signer: newKey(t), logs: logs}
 	var err error
-	if f.product, err = store.CreateProduct(context.Background(), s.db, "thermostat", publicPEM(t, f.signer)); err != nil {
+	if f.product, err = store.CreateProduct(context.Background(), s.db, "thermostat", publicPEM(t, f.signer), 0, "test"); err != nil {
 		t.Fatal(err)
 	}
 	f.key = f.newAPIKey("ci", nil)
@@ -209,7 +209,7 @@ func TestAnUploadBecomesCurrent(t *testing.T) {
 		actors, actions = append(actors, a), append(actions, b)
 	}
 	rows.Close()
-	if strings.Join(actions, ",") != "create-key,upload,upload" || !strings.HasSuffix(actors[1], "(ci)") {
+	if strings.Join(actions, ",") != "create-product,create-key,upload,upload" || !strings.HasSuffix(actors[2], "(ci)") {
 		t.Errorf("audit log %v %v", actors, actions)
 	}
 	var used *int64
@@ -261,7 +261,7 @@ func TestAuthorisation(t *testing.T) {
 	f.expect(f.post("thermostat", f.key+"0", parts...), 401, "unauthorized")
 	f.expect(f.post("thermostat", f.key[:len(f.key)-1]+"x", parts...), 401, "unauthorized")
 
-	heater, err := store.CreateProduct(context.Background(), f.s.db, "heater", publicPEM(t, newKey(t)))
+	heater, err := store.CreateProduct(context.Background(), f.s.db, "heater", publicPEM(t, newKey(t)), 0, "test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -430,7 +430,7 @@ func TestTheSigningScriptsReleasesAreAccepted(t *testing.T) {
 		manifestText, image := string(read(name+".json")), string(read(name+".bin"))
 		// One product each, since their versions don't follow each other.
 		var err error
-		if f.product, err = store.CreateProduct(context.Background(), s.db, name, string(read("public.pem"))); err != nil {
+		if f.product, err = store.CreateProduct(context.Background(), s.db, name, string(read("public.pem")), 0, "test"); err != nil {
 			t.Fatal(err)
 		}
 		f.key = f.newAPIKey("ci", nil)

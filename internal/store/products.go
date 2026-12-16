@@ -9,11 +9,10 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strconv"
+	"strings"
 	"time"
 )
-
-// ErrNotFound is returned when a product, channel, release or image doesn't exist.
-var ErrNotFound = errors.New("not found")
 
 var (
 	productName = regexp.MustCompile(`^[a-z0-9-]{1,32}$`)
@@ -30,10 +29,10 @@ var reservedNames = map[string]bool{
 // CheckProductName reports why name can't be a product's name, or nil if it can.
 func CheckProductName(name string) error {
 	if !productName.MatchString(name) {
-		return fmt.Errorf("product name %q must be 1–32 of a–z, 0–9 and -", name)
+		return badInput("Product name %q must be 1–32 of a–z, 0–9 and -.", name)
 	}
 	if reservedNames[name] {
-		return fmt.Errorf("product name %q is one of the server's own paths", name)
+		return badInput("Product name %q is one of the server's own paths.", name)
 	}
 	return nil
 }
@@ -83,9 +82,11 @@ func (p *Product) TokenMatches(token string) bool {
 	return subtle.ConstantTimeCompare(sum[:], p.deviceToken) == 1
 }
 
-// CreateProduct adds a product; publicKeyPEM must be an ECDSA P-256 Public Key, or "" for a
-// product that uses its group's.
-func CreateProduct(ctx context.Context, db *sql.DB, name, publicKeyPEM string) (*Product, error) {
+// CreateProduct adds a product in the group groupID (0 for none; a group deleted meanwhile also
+// leaves it in none). publicKeyPEM must be an ECDSA P-256 Public Key, or "" for a product that
+// uses its group's. A bad name or key is a *BadInput, a name in use ErrProductExists.
+func CreateProduct(ctx context.Context, db *sql.DB, name, publicKeyPEM string, groupID int64, actor string) (*Product, error) {
+	name = strings.TrimSpace(name)
 	if err := CheckProductName(name); err != nil {
 		return nil, err
 	}
@@ -93,9 +94,32 @@ func CreateProduct(ctx context.Context, db *sql.DB, name, publicKeyPEM string) (
 	if err != nil {
 		return nil, err
 	}
-	res, err := db.ExecContext(ctx,
-		`INSERT INTO products (name, public_key_pem, created_at) VALUES (?, ?, ?)`,
-		name, publicKeyPEM, time.Now().Unix())
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	var n int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM products WHERE name = ?`, name).Scan(&n); err != nil {
+		return nil, err
+	} else if n > 0 {
+		return nil, ErrProductExists
+	}
+	var group any
+	detail := map[string]any{}
+	if groupID != 0 {
+		var groupName string
+		err := tx.QueryRowContext(ctx, `SELECT name FROM product_groups WHERE id = ?`, groupID).Scan(&groupName)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+		if err == nil {
+			group, detail["group"] = groupID, groupName
+		}
+	}
+	res, err := tx.ExecContext(ctx,
+		`INSERT INTO products (name, public_key_pem, group_id, created_at) VALUES (?, ?, ?, ?)`,
+		name, publicKeyPEM, group, time.Now().Unix())
 	if err != nil {
 		return nil, err
 	}
@@ -103,7 +127,17 @@ func CreateProduct(ctx context.Context, db *sql.DB, name, publicKeyPEM string) (
 	if err != nil {
 		return nil, err
 	}
-	return &Product{ID: id, Name: name, PublicKeyPEM: publicKeyPEM, Install: InstallPage{Channel: "stable"}}, nil
+	if err := audit(ctx, tx, actor, "create-product", name, detail); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	p := &Product{ID: id, Name: name, PublicKeyPEM: publicKeyPEM, Install: InstallPage{Channel: "stable"}}
+	if group != nil {
+		p.GroupID = groupID
+	}
+	return p, nil
 }
 
 // ProductByName returns a product, or ErrNotFound.
@@ -153,13 +187,51 @@ func scanProduct(scan func(...any) error) (*Product, error) {
 // NewInstallSlug returns a new secret for a public install page's link: 128 random bits in hex.
 func NewInstallSlug() string { return randomHex(16) }
 
-// SetInstallPage stores the product's public install page settings and audits the change as
-// action ("public-install-on", "public-install-off", "public-install-new-link" or
-// "public-install-offer"). A pinned release must be one of the product's releases.
-func SetInstallPage(ctx context.Context, db *sql.DB, product *Product, page InstallPage, actor, action string) error {
-	if !ValidChannel(page.Channel) || (page.Slug != "" && !installSlug.MatchString(page.Slug)) {
-		return fmt.Errorf("install page: channel %q or link isn't valid", page.Channel)
+// UpdateInstallPage changes the product's public install page: action "on" switches it on
+// (keeping its link if it was on), "off" off, "new-link" gives it a new link, and "offer" changes
+// what it offers to offer: "channel:<name>" follows that channel's current release,
+// "release:<id>" pins one of the product's releases. The change is audited as
+// public-install-<action>. Anything else is a *BadInput.
+func UpdateInstallPage(ctx context.Context, db *sql.DB, product *Product, action, offer, actor string) error {
+	page := product.Install
+	switch action {
+	case "on":
+		if !page.On() {
+			page.Slug = NewInstallSlug()
+		}
+	case "off":
+		page.Slug = ""
+	case "new-link":
+		if !page.On() {
+			return badInput("Switch the public install page on first.")
+		}
+		page.Slug = NewInstallSlug()
+	case "offer":
+		kind, value, _ := strings.Cut(offer, ":")
+		switch kind {
+		case "channel":
+			if !ValidChannel(value) {
+				return badInput("That isn't a channel name.")
+			}
+			page.Channel, page.ReleaseID = value, 0
+		case "release":
+			id, err := strconv.ParseInt(value, 10, 64)
+			if err != nil || id <= 0 {
+				return badInput("Choose a release to offer.")
+			}
+			page.ReleaseID = id
+		default:
+			return badInput("Choose what the page offers.")
+		}
+	default:
+		return badInput("The form asked for nothing the server knows.")
 	}
+	return setInstallPage(ctx, db, product, page, actor, "public-install-"+action)
+}
+
+// setInstallPage stores the product's public install page settings and audits the change as
+// action. A pinned release must be one of the product's releases.
+func setInstallPage(ctx context.Context, db *sql.DB, product *Product, page InstallPage, actor, action string) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -172,7 +244,7 @@ func SetInstallPage(ctx context.Context, db *sql.DB, product *Product, page Inst
 		err := tx.QueryRowContext(ctx, `SELECT version FROM releases WHERE product_id = ? AND id = ?`,
 			product.ID, page.ReleaseID).Scan(&version)
 		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNotFound
+			return badInput("That release isn't one of %s's.", product.Name)
 		}
 		if err != nil {
 			return err

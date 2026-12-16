@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -241,57 +240,38 @@ func (s *Server) sendFactoryImage(w http.ResponseWriter, r *http.Request, p *sto
 	http.ServeContent(w, r, "", time.Time{}, f)
 }
 
-var macAddress = regexp.MustCompile(`^[0-9a-f]{2}(:[0-9a-f]{2}){5}$`)
-
 // flashed records in the audit log what the install page did with a release: result ok or failed,
 // the board's chip and MAC address as esptool-js read them, and the error when it failed.
 func (s *Server) flashed(w http.ResponseWriter, r *http.Request) {
 	sess := s.session(r)
 	p, err := store.ProductByName(r.Context(), s.db, r.PathValue("product"))
-	var rel *store.Release
-	if err == nil {
-		var id int64
-		if id, err = strconv.ParseInt(r.PathValue("id"), 10, 64); err == nil {
-			rel, err = store.ReleaseByID(r.Context(), s.db, p.ID, id)
-		}
-	}
-	if err != nil {
-		if errors.Is(err, store.ErrNotFound) || errors.Is(err, strconv.ErrSyntax) || errors.Is(err, strconv.ErrRange) {
-			http.Error(w, "no such release", http.StatusNotFound)
-			return
-		}
-		s.log.Error("recording a flashed device", "error", err.Error())
-		http.Error(w, "the server failed", http.StatusInternalServerError)
-		return
+	id, ok := positiveID(r.PathValue("id"))
+	if err == nil && !ok {
+		err = store.ErrNotFound
 	}
 	f := r.PostForm
-	result, chip, mac, problem := f.Get("result"), f.Get("chip"), strings.ToLower(f.Get("mac")), f.Get("error")
-	if (result != "ok" && result != "failed") || len(chip) > 32 || !printable(chip) ||
-		(mac != "" && !macAddress.MatchString(mac)) || len(problem) > 300 || !printable(problem) {
-		http.Error(w, "result, chip, mac or error isn't valid", http.StatusBadRequest)
-		return
+	report := store.Flash{Result: f.Get("result"), Chip: f.Get("chip"), MAC: f.Get("mac"), Error: f.Get("error")}
+	if err == nil {
+		err = store.RecordFlash(r.Context(), s.db, p, id, report, sess.User.Actor())
 	}
-	detail := map[string]any{"channel": rel.Channel, "version": rel.Version, "sha256": rel.SHA256,
-		"result": result, "chip": chip, "mac": mac}
-	if problem != "" {
-		detail["error"] = problem
-	}
-	if err := store.Audit(r.Context(), s.db, sess.User.Actor(), "flash-device", p.Name, detail); err != nil {
+	var bad *store.BadInput
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		http.Error(w, "no such release", http.StatusNotFound)
+	case errors.As(err, &bad):
+		http.Error(w, bad.Error(), http.StatusBadRequest)
+	case err != nil:
 		s.log.Error("recording a flashed device", "error", err.Error())
 		http.Error(w, "the server failed", http.StatusInternalServerError)
-		return
+	default:
+		s.log.Info("device flashed", "product", p.Name, "release", id, "result", report.Result, "chip", report.Chip,
+			"mac", strings.ToLower(report.MAC), "by", sess.User.Actor())
+		w.WriteHeader(http.StatusNoContent)
 	}
-	s.log.Info("device flashed", "product", p.Name, "channel", rel.Channel, "version", rel.Version,
-		"result", result, "chip", chip, "mac", mac, "by", sess.User.Actor())
-	w.WriteHeader(http.StatusNoContent)
 }
 
-// printable reports whether s is text without control characters.
-func printable(s string) bool {
-	for _, c := range s {
-		if c < 0x20 || c == 0x7F {
-			return false
-		}
-	}
-	return true
+// positiveID reads an ID from a path: a number above 0.
+func positiveID(s string) (int64, bool) {
+	id, err := strconv.ParseInt(s, 10, 64)
+	return id, err == nil && id > 0
 }

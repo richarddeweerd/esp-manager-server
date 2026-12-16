@@ -41,6 +41,14 @@ func manage(ctx context.Context, cmd string, args []string, e env) int {
 		return p, err
 	}
 
+	group := func(name string) (*store.Group, error) {
+		g, err := store.GroupByName(ctx, db, name)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, fmt.Errorf("there's no group %q", name)
+		}
+		return g, err
+	}
+
 	err = func() error {
 		switch cmd {
 		case "add-product":
@@ -51,11 +59,8 @@ func manage(ctx context.Context, cmd string, args []string, e env) int {
 					return err
 				}
 			}
-			p, err := store.CreateProduct(ctx, db, args[0], string(key))
+			p, err := store.CreateProduct(ctx, db, args[0], string(key), 0, cliActor)
 			if err != nil {
-				return err
-			}
-			if err := store.Audit(ctx, db, cliActor, "create-product", p.Name, map[string]any{}); err != nil {
 				return err
 			}
 			fmt.Fprintf(e.stdout, "added %s; devices use setServer(\"<PUBLIC_URL>/%s/\")\n", p.Name, p.Name)
@@ -104,10 +109,8 @@ func manage(ctx context.Context, cmd string, args []string, e env) int {
 			}
 			var id int64
 			if args[1] != "-" {
-				g, err := store.GroupByName(ctx, db, args[1])
-				if errors.Is(err, store.ErrNotFound) {
-					return fmt.Errorf("there's no group %q", args[1])
-				} else if err != nil {
+				g, err := group(args[1])
+				if err != nil {
 					return err
 				}
 				id = g.ID
@@ -125,10 +128,8 @@ func manage(ctx context.Context, cmd string, args []string, e env) int {
 				fmt.Fprintf(e.stdout, "%s is in %s now\n", p.Name, args[1])
 			}
 		case "add-group-key":
-			g, err := store.GroupByName(ctx, db, args[0])
-			if errors.Is(err, store.ErrNotFound) {
-				return fmt.Errorf("there's no group %q", args[0])
-			} else if err != nil {
+			g, err := group(args[0])
+			if err != nil {
 				return err
 			}
 			key, _, err := store.CreateAPIKey(ctx, db, store.GroupKeys(g), args[1], channelArg(args), cliActor)
@@ -137,10 +138,8 @@ func manage(ctx context.Context, cmd string, args []string, e env) int {
 			}
 			fmt.Fprintln(e.stdout, key)
 		case "set-group-key":
-			g, err := store.GroupByName(ctx, db, args[0])
-			if errors.Is(err, store.ErrNotFound) {
-				return fmt.Errorf("there's no group %q", args[0])
-			} else if err != nil {
+			g, err := group(args[0])
+			if err != nil {
 				return err
 			}
 			key, err := keyArg(e, args[1])
