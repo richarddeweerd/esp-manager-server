@@ -20,15 +20,13 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"time"
 
+	"github.com/richarddeweerd/esp-manager-server/internal/images"
 	"github.com/richarddeweerd/esp-manager-server/internal/store"
 )
 
 const dbName = "server.db"
-
-var imageName = regexp.MustCompile(`^images/([a-z0-9-]{1,32})/([0-9a-f]{64})\.bin$`)
 
 // Summary says what a backup or restore held.
 type Summary struct {
@@ -114,7 +112,7 @@ func imagesIn(ctx context.Context, file string) ([]string, int, error) {
 		if err := rows.Scan(&product, &sha); err != nil {
 			return nil, 0, err
 		}
-		out = append(out, "images/"+product+"/"+sha+".bin")
+		out = append(out, images.Name(product, sha))
 	}
 	return out, products, rows.Err()
 }
@@ -162,19 +160,19 @@ func Restore(ctx context.Context, r io.Reader, dataDir, journalMode string) (sum
 		if h.Typeflag != tar.TypeReg {
 			return nil, fmt.Errorf("the backup holds %s, which isn't a plain file", h.Name)
 		}
-		switch m := imageName.FindStringSubmatch(h.Name); {
+		product, sha, isImage := images.ParseName(h.Name)
+		switch {
 		case h.Name == dbName && !haveDB:
 			if err := writeFile(incoming, tr, ""); err != nil {
 				return nil, err
 			}
 			haveDB = true
-		case m != nil:
-			dir := filepath.Join(dataDir, "images", m[1])
-			if err := os.MkdirAll(dir, 0o700); err != nil {
+		case isImage:
+			file := filepath.Join(dataDir, filepath.FromSlash(images.Name(product, sha)))
+			if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
 				return nil, err
 			}
-			file := filepath.Join(dir, m[2]+".bin")
-			if err := writeFile(file, tr, m[2]); err != nil {
+			if err := writeFile(file, tr, sha); err != nil {
 				return nil, fmt.Errorf("%s: %w", h.Name, err)
 			}
 			written = append(written, file)

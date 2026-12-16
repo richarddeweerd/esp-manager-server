@@ -43,7 +43,6 @@ func TestADeviceInstallsASignedReleaseThroughATLSProxy(t *testing.T) {
 		read("statement.txt"), read("public.pem")
 
 	s, _ := newServer(t)
-	s.cfg.DataDir = t.TempDir()
 	s.cfg.TrustedProxies = []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}
 	ctx := context.Background()
 	p, err := store.CreateProduct(ctx, s.db, "thermostat", string(publicPEM))

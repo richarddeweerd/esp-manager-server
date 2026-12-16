@@ -19,7 +19,6 @@ func acmeServer(t *testing.T) *Server {
 	t.Helper()
 	s, _ := newServer(t)
 	s.cfg.TLSMode = config.TLSACME
-	s.cfg.DataDir = t.TempDir()
 	// A CA nobody answers at, so no test ever reaches a real one.
 	s.cfg.ACMECA = "https://127.0.0.1:1/directory"
 	return s

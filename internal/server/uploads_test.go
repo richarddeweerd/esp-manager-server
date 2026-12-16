@@ -52,7 +52,6 @@ func publicPEM(t *testing.T, k *ecdsa.PrivateKey) string {
 func newUploadFixture(t *testing.T) *uploadFixture {
 	t.Helper()
 	s, logs := newServer(t)
-	s.cfg.DataDir = t.TempDir()
 	s.cfg.MaxImageSize = 64 << 10
 	f := &uploadFixture{t: t, s: s, signer: newKey(t), logs: logs}
 	var err error
@@ -407,7 +406,6 @@ func TestLegacySignatureIsKeptButNotChecked(t *testing.T) {
 func TestUploadsAreLoggedWithoutTheKey(t *testing.T) {
 	s, logs := newServer(t)
 	f := &uploadFixture{t: t, s: s}
-	s.cfg.DataDir = t.TempDir()
 	f.post("thermostat", "espms_abcdefabcdef_"+strings.Repeat("a", 64), part{"channel", "stable"})
 	if strings.Contains(logs.String(), strings.Repeat("a", 64)) {
 		t.Errorf("the log shows the key: %s", logs)
@@ -426,7 +424,6 @@ func TestTheSigningScriptsReleasesAreAccepted(t *testing.T) {
 		return b
 	}
 	s, _ := newServer(t)
-	s.cfg.DataDir = t.TempDir()
 	f := &uploadFixture{t: t, s: s}
 	for _, line := range strings.Split(strings.TrimSpace(string(read("cases.txt"))), "\n") {
 		name, channel, _ := strings.Cut(line, " ")

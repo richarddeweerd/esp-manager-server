@@ -4,8 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -114,16 +112,12 @@ func (s *Server) image(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	f, err := os.Open(s.imagePath(p.Name, sha))
+	f, err := s.images.Open(p.Name, sha, size)
 	if err != nil {
-		s.internalError(w, r, fmt.Errorf("image %s/%s is in the database but not on disk: %w", p.Name, sha, err))
+		s.internalError(w, r, err)
 		return
 	}
 	defer f.Close()
-	if st, err := f.Stat(); err != nil || st.Size() != size {
-		s.internalError(w, r, fmt.Errorf("image %s/%s on disk doesn't have its %d bytes", p.Name, sha, size))
-		return
-	}
 	h := w.Header()
 	h.Set("Content-Type", "application/octet-stream")
 	// A shared cache may keep an answer to a request with a token only when it says public, and
@@ -142,10 +136,6 @@ func (s *Server) image(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet && rec.status == http.StatusOK {
 		s.counts.Add(p.ID, store.CountImage, sha)
 	}
-}
-
-func (s *Server) imagePath(product, sha string) string {
-	return filepath.Join(s.cfg.DataDir, "images", product, sha+".bin")
 }
 
 // deviceError answers with a short plain-text message, which ends up in the device's log.

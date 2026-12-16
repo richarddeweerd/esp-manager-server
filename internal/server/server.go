@@ -11,10 +11,10 @@ import (
 	"net/http"
 	"net/netip"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/richarddeweerd/esp-manager-server/internal/config"
+	"github.com/richarddeweerd/esp-manager-server/internal/images"
 	"github.com/richarddeweerd/esp-manager-server/internal/store"
 )
 
@@ -40,9 +40,9 @@ type Server struct {
 	// Manifest fetches and image downloads, written to the database every flushEvery.
 	counts *store.Counter
 
-	// images is held while a release is published or deleted, from the database change until the
-	// image file is in place or removed, so the two never disagree about an image.
-	images sync.Mutex
+	// images keeps the image files; it's locked while a release is published or deleted, from the
+	// database change until the file is in place or removed, so the two never disagree.
+	images *images.Library
 	// beforeImageRemoval, when set, runs while a deleted release's image is about to be removed.
 	// Tests set it.
 	beforeImageRemoval func()
@@ -59,7 +59,7 @@ type Server struct {
 func New(cfg *config.Config, db *sql.DB, log *slog.Logger) *Server {
 	s := &Server{cfg: cfg, db: db, log: log, httpsAddr: ":443", challengeAddr: ":80",
 		loginLimit: newRateLimit(loginAttempts, loginWindow), counts: store.NewCounter(),
-		uploadTimeout: uploadTimeout}
+		uploadTimeout: uploadTimeout, images: images.New(cfg.DataDir)}
 	s.oidc.pending = map[string]oidcLogin{}
 	s.passwords = passwordChecks{slots: make(chan struct{}, passwordChecksAtOnce), wait: passwordWait,
 		match: func(password string) bool { return s.cfg.AdminPassword.Matches(password) }}

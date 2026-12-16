@@ -31,7 +31,6 @@ const storedManifest = `{"version":"1.2.0","url":"https://build.example.com/out/
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	s, _ := newServer(t)
-	s.cfg.DataDir = t.TempDir()
 	ctx := context.Background()
 	p, err := store.CreateProduct(ctx, s.db, "thermostat", testPublicKey(t))
 	if err != nil {
