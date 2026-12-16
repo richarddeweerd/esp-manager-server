@@ -300,10 +300,30 @@ type APIKeyInfo struct {
 	RevokedAt  *time.Time
 }
 
-// APIKeys returns the product's keys, newest first, revoked ones included.
+// APIKeys returns the product's own keys, newest first, revoked ones included.
 func APIKeys(ctx context.Context, db *sql.DB, productID int64) ([]APIKeyInfo, error) {
+	return listKeys(ctx, db, "product_id", productID)
+}
+
+// GroupAPIKeys returns a group's keys, which upload to all its products, newest first, revoked
+// ones included.
+func GroupAPIKeys(ctx context.Context, db *sql.DB, groupID int64) ([]APIKeyInfo, error) {
+	return listKeys(ctx, db, "group_id", groupID)
+}
+
+// APIKeyGroup returns the group of a group key, or ErrNotFound for an unknown or product key.
+func APIKeyGroup(ctx context.Context, db *sql.DB, id string) (int64, error) {
+	var group int64
+	err := db.QueryRowContext(ctx, `SELECT group_id FROM api_keys WHERE id = ? AND group_id IS NOT NULL`, id).Scan(&group)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrNotFound
+	}
+	return group, err
+}
+
+func listKeys(ctx context.Context, db *sql.DB, column string, id int64) ([]APIKeyInfo, error) {
 	rows, err := db.QueryContext(ctx, `SELECT id, name, channels, created_by, created_at, last_used_at, revoked_at
-		FROM api_keys WHERE product_id = ? ORDER BY created_at DESC, id`, productID)
+		FROM api_keys WHERE `+column+` = ? ORDER BY created_at DESC, id`, id)
 	if err != nil {
 		return nil, err
 	}

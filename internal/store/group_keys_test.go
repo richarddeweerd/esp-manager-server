@@ -194,3 +194,68 @@ func TestChangingPublicKeys(t *testing.T) {
 		t.Errorf("%d set-group-key entries, want 4", groupChanges)
 	}
 }
+
+func TestGroupAPIKeys(t *testing.T) {
+	db := testDB(t)
+	lamps, _ := CreateGroup(ctx, db, "Lamps", "", "Ann")
+	in := testProduct(t, db, "lamp-r1")
+	out := testProduct(t, db, "heater")
+	if err := SetProductGroup(ctx, db, in, lamps.ID, "Ann"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := CreateGroupAPIKey(ctx, db, lamps, "ci", []string{"no spaces"}, "Ann"); err == nil {
+		t.Error("a bad channel was accepted")
+	}
+	token, id, err := CreateGroupAPIKey(ctx, db, lamps, "ci", []string{"beta"}, "Ann")
+	if err != nil {
+		t.Fatal(err)
+	}
+	k, err := AuthenticateAPIKey(ctx, db, token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if k.GroupID != lamps.ID || k.Group != "Lamps" || k.ProductID != 0 || k.Product != "" || !k.Allows("beta") || k.Allows("stable") {
+		t.Errorf("key %+v", k)
+	}
+	if !k.Covers(in) || k.Covers(out) {
+		t.Error("Covers")
+	}
+	// Membership counts at the time of the upload.
+	SetProductGroup(ctx, db, out, lamps.ID, "Ann")
+	if !k.Covers(out) {
+		t.Error("a product added later isn't covered")
+	}
+	productToken, productKey, _ := CreateAPIKey(ctx, db, in, "own", nil, "Ann")
+	if pk, _ := AuthenticateAPIKey(ctx, db, productToken); pk.Covers(out) || !pk.Covers(in) {
+		t.Error("a product key covers another product")
+	}
+
+	if g, err := APIKeyGroup(ctx, db, id); err != nil || g != lamps.ID {
+		t.Errorf("APIKeyGroup: %d %v", g, err)
+	}
+	if _, err := APIKeyGroup(ctx, db, productKey); !errors.Is(err, ErrNotFound) {
+		t.Errorf("APIKeyGroup of a product key: %v", err)
+	}
+	if keys, err := GroupAPIKeys(ctx, db, lamps.ID); err != nil || len(keys) != 1 || keys[0].ID != id {
+		t.Errorf("GroupAPIKeys: %+v %v", keys, err)
+	}
+	if keys, _ := APIKeys(ctx, db, in.ID); len(keys) != 1 || keys[0].ID != productKey {
+		t.Errorf("the product's own keys: %+v", keys)
+	}
+	if err := RevokeAPIKey(ctx, db, id, "Ann"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AuthenticateAPIKey(ctx, db, token); !errors.Is(err, ErrBadKey) {
+		t.Errorf("a revoked group key: %v", err)
+	}
+	all, _, _ := AuditLog(ctx, db, "", 0, 100)
+	var created, revoked bool
+	for _, e := range all {
+		d := strings.Join(e.Detail, " ")
+		created = created || (e.Action == "create-key" && strings.Contains(d, "Lamps"))
+		revoked = revoked || (e.Action == "revoke-key" && strings.Contains(d, "Lamps"))
+	}
+	if !created || !revoked {
+		t.Errorf("audit: created %v, revoked %v", created, revoked)
+	}
+}

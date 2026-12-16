@@ -3,6 +3,7 @@ package server
 import (
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/richarddeweerd/esp-manager-server/internal/store"
 )
@@ -15,6 +16,80 @@ import (
 func (s *Server) keyRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /admin/groups/{id}/key", s.checkedForm(s.setGroupKey))
 	mux.HandleFunc("POST /admin/products/{product}/key", s.checkedForm(s.setProductKey))
+	mux.HandleFunc("POST /admin/groups/{id}/keys", s.checkedForm(s.createGroupKey))
+	mux.HandleFunc("POST /admin/groups/{id}/keys/{key}/revoke", s.checkedForm(s.revokeGroupKey))
+}
+
+// adminGroup returns the group named in the path, or answers 404 and returns nil.
+func (s *Server) adminGroup(w http.ResponseWriter, r *http.Request) *store.Group {
+	sess := s.session(r)
+	id, ok := groupID(r.PathValue("id"))
+	if ok && id != 0 {
+		g, err := store.GroupByID(r.Context(), s.db, id)
+		if err == nil {
+			return g
+		}
+		if !errors.Is(err, store.ErrNotFound) {
+			s.pageError(w, r, sess, err)
+			return nil
+		}
+	}
+	s.renderError(w, sess, http.StatusNotFound, "There's no such group.")
+	return nil
+}
+
+// createGroupKey makes an API key that uploads to every product in the group, those added later
+// included.
+func (s *Server) createGroupKey(w http.ResponseWriter, r *http.Request) {
+	g := s.adminGroup(w, r)
+	if g == nil {
+		return
+	}
+	sess := s.session(r)
+	var channels []string
+	for _, c := range strings.Split(r.PostForm.Get("channels"), ",") {
+		if c = strings.TrimSpace(c); c != "" {
+			channels = append(channels, c)
+		}
+	}
+	name := strings.TrimSpace(r.PostForm.Get("name"))
+	key, _, err := store.CreateGroupAPIKey(r.Context(), s.db, g, name, channels, sess.User.Actor())
+	if err != nil {
+		// Only a bad name or channel is refused, in words for people.
+		s.showProducts(w, r, http.StatusBadRequest, err.Error(), "", "")
+		return
+	}
+	s.log.Info("group API key created", "group", g.Name, "name", name, "by", sess.User.Actor())
+	// Shown once, straight from the POST: never in a URL, a cookie or the log.
+	s.render(w, http.StatusOK, "key", view{Title: "New API key", Session: sess,
+		Data: keyData{Name: name, Key: key, Channels: channels, Covers: "the products in group " + g.Name, Back: "/admin/products"}})
+}
+
+func (s *Server) revokeGroupKey(w http.ResponseWriter, r *http.Request) {
+	g := s.adminGroup(w, r)
+	if g == nil {
+		return
+	}
+	sess := s.session(r)
+	id := r.PathValue("key")
+	owner, err := store.APIKeyGroup(r.Context(), s.db, id)
+	if errors.Is(err, store.ErrNotFound) || (err == nil && owner != g.ID) {
+		s.renderError(w, sess, http.StatusNotFound, "The group "+g.Name+" has no such API key.")
+		return
+	}
+	if err == nil {
+		err = store.RevokeAPIKey(r.Context(), s.db, id, sess.User.Actor())
+	}
+	if errors.Is(err, store.ErrNotFound) {
+		redirect(w, r, "/admin/products", "That key was revoked already.")
+		return
+	}
+	if err != nil {
+		s.pageError(w, r, sess, err)
+		return
+	}
+	s.log.Info("group API key revoked", "group", g.Name, "key", id, "by", sess.User.Actor())
+	redirect(w, r, "/admin/products", "Revoked the key "+id+". Uploads with it are refused from now on.")
 }
 
 // keyChangeData is the confirmation page for changing or removing a Public Key in use.

@@ -165,12 +165,17 @@ func (s *Server) doUpload(w http.ResponseWriter, r *http.Request) (*uploaded, er
 	if err != nil {
 		return nil, err
 	}
-	if key.Product != r.PathValue("product") {
-		return nil, fail(http.StatusForbidden, "forbidden", "this key uploads to %s only", key.Product)
-	}
-	product, err := store.ProductByName(ctx, s.db, key.Product)
-	if err != nil {
+	// A product key names its product; a group key covers whatever is in its group now. An
+	// unknown product gets the same answer as one the key doesn't cover.
+	product, err := store.ProductByName(ctx, s.db, r.PathValue("product"))
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return nil, err
+	}
+	if product == nil || !key.Covers(product) {
+		if key.GroupID != 0 {
+			return nil, fail(http.StatusForbidden, "forbidden", "this key uploads to the products in group %s only", key.Group)
+		}
+		return nil, fail(http.StatusForbidden, "forbidden", "this key uploads to %s only", key.Product)
 	}
 	s.limitUploadTime(w)
 

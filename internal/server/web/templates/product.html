@@ -161,6 +161,11 @@
     </tbody>
   </table>
   {{end}}
+  {{if $d.GroupKeys}}
+  <p class="muted">Keys of the group {{$d.GroupName}} upload to {{$p}} too while it's in the group:
+    {{range $i, $k := $d.GroupKeys}}{{if $i}}, {{end}}{{$k.Name}} <span class="mono">{{$k.ID}}</span>{{if $k.Channels}} ({{join $k.Channels ", "}}){{end}}{{end}}.
+    They're managed under <em>Edit group</em> on the <a href="/admin/products">product list</a>.</p>
+  {{end}}
   <details{{if not $d.Keys}} open{{end}}>
     <summary>New key</summary>
     <form method="post" action="{{$base}}/keys">

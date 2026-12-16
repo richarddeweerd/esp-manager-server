@@ -64,8 +64,18 @@ func (s *Server) showProducts(w http.ResponseWriter, r *http.Request, status int
 		return
 	}
 	group, _ := groupID(r.PostForm.Get("group"))
+	secs := sections(groups, list)
+	for i := range secs {
+		if secs[i].Group == nil {
+			continue
+		}
+		if secs[i].Keys, err = store.GroupAPIKeys(r.Context(), s.db, secs[i].Group.ID); err != nil {
+			s.pageError(w, r, sess, err)
+			return
+		}
+	}
 	s.render(w, status, "products", view{Title: "Products", Session: sess, Error: problem, Message: flash(w, r),
-		Data: productsData{Sections: sections(groups, list), Groups: groups, Count: len(list),
+		Data: productsData{Sections: secs, Groups: groups, Count: len(list),
 			PublicURL: s.cfg.PublicURL.String(), Name: name, PublicKey: key, Group: group}})
 }
 
@@ -129,11 +139,13 @@ type productData struct {
 	Tab     string
 	Product *store.Product
 	// GroupName is the product's group, "" for none; ActiveKeys counts keys not revoked.
-	GroupName    string
-	ActiveKeys   int
-	Groups       []store.Group
-	Channels     []*store.Channel
-	Keys         []store.APIKeyInfo
+	GroupName  string
+	ActiveKeys int
+	Groups     []store.Group
+	Channels   []*store.Channel
+	Keys       []store.APIKeyInfo
+	// GroupKeys are the group's active API keys, which upload here too.
+	GroupKeys    []store.APIKeyInfo
 	PublicURL    string
 	Channel      string
 	MaxImageSize int64
@@ -229,6 +241,18 @@ func (s *Server) showProduct(w http.ResponseWriter, r *http.Request, p *store.Pr
 	for _, k := range keys {
 		if k.RevokedAt == nil {
 			d.ActiveKeys++
+		}
+	}
+	if p.GroupID != 0 {
+		groupKeys, err := store.GroupAPIKeys(r.Context(), s.db, p.GroupID)
+		if err != nil {
+			s.pageError(w, r, sess, err)
+			return
+		}
+		for _, k := range groupKeys {
+			if k.RevokedAt == nil {
+				d.GroupKeys = append(d.GroupKeys, k)
+			}
 		}
 	}
 	s.render(w, status, "product", view{Title: p.Name, Session: sess, Error: problem, Message: flash(w, r), Data: d})
@@ -510,9 +534,11 @@ func (s *Server) deleteRelease(w http.ResponseWriter, r *http.Request) {
 	redirect(w, r, "/admin/products/"+p.Name, fmt.Sprintf("Deleted %s from %s.", rel.Version, rel.Channel))
 }
 
+// keyData is the page showing a new API key once. Covers says what it uploads to; Back is where
+// Done goes.
 type keyData struct {
-	Product, Name, Key string
-	Channels           []string
+	Name, Key, Covers, Back string
+	Channels                []string
 }
 
 func (s *Server) createKey(w http.ResponseWriter, r *http.Request) {
@@ -537,7 +563,8 @@ func (s *Server) createKey(w http.ResponseWriter, r *http.Request) {
 	s.log.Info("API key created", "product", p.Name, "name", name, "by", sess.User.Actor())
 	// Shown once, straight from the POST: never in a URL, a cookie or the log.
 	s.render(w, http.StatusOK, "key", view{Title: "New API key", Session: sess,
-		Data: keyData{Product: p.Name, Name: name, Key: key, Channels: channels}})
+		Data: keyData{Name: name, Key: key, Channels: channels, Covers: p.Name,
+			Back: "/admin/products/" + p.Name + "?tab=access"}})
 }
 
 func (s *Server) revokeKey(w http.ResponseWriter, r *http.Request) {

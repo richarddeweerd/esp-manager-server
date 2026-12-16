@@ -16,7 +16,7 @@ import (
 const cliActor = "command line"
 
 func manage(ctx context.Context, cmd string, args []string, e env) int {
-	want := map[string][2]int{"add-product": {1, 2}, "set-group-key": {2, 2}, "set-public-key": {2, 2}, "set-device-token": {1, 1}, "add-key": {2, 3}, "revoke-key": {1, 1},
+	want := map[string][2]int{"add-product": {1, 2}, "set-group-key": {2, 2}, "set-public-key": {2, 2}, "set-device-token": {1, 1}, "add-key": {2, 3}, "add-group-key": {2, 3}, "revoke-key": {1, 1},
 		"add-group": {1, 2}, "set-group": {2, 2}}[cmd]
 	if len(args) < want[0] || len(args) > want[1] {
 		fmt.Fprint(e.stderr, usage)
@@ -82,15 +82,7 @@ func manage(ctx context.Context, cmd string, args []string, e env) int {
 			if err != nil {
 				return err
 			}
-			var channels []string
-			if len(args) == 3 {
-				for _, c := range strings.Split(args[2], ",") {
-					if c = strings.TrimSpace(c); c != "" {
-						channels = append(channels, c)
-					}
-				}
-			}
-			key, _, err := store.CreateAPIKey(ctx, db, p, args[1], channels, cliActor)
+			key, _, err := store.CreateAPIKey(ctx, db, p, args[1], channelArg(args), cliActor)
 			if err != nil {
 				return err
 			}
@@ -132,6 +124,18 @@ func manage(ctx context.Context, cmd string, args []string, e env) int {
 			} else {
 				fmt.Fprintf(e.stdout, "%s is in %s now\n", p.Name, args[1])
 			}
+		case "add-group-key":
+			g, err := store.GroupByName(ctx, db, args[0])
+			if errors.Is(err, store.ErrNotFound) {
+				return fmt.Errorf("there's no group %q", args[0])
+			} else if err != nil {
+				return err
+			}
+			key, _, err := store.CreateGroupAPIKey(ctx, db, g, args[1], channelArg(args), cliActor)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintln(e.stdout, key)
 		case "set-group-key":
 			g, err := store.GroupByName(ctx, db, args[0])
 			if errors.Is(err, store.ErrNotFound) {
@@ -214,4 +218,17 @@ func keyArg(e env, arg string) (string, error) {
 		return "", fmt.Errorf("%s is empty; use none to remove the key", arg)
 	}
 	return string(key), nil
+}
+
+// channelArg reads add-key's optional third argument, a comma-separated list of channels.
+func channelArg(args []string) []string {
+	var channels []string
+	if len(args) == 3 {
+		for _, c := range strings.Split(args[2], ",") {
+			if c = strings.TrimSpace(c); c != "" {
+				channels = append(channels, c)
+			}
+		}
+	}
+	return channels
 }

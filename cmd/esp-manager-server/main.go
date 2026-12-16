@@ -11,6 +11,7 @@
 //	add-product <name> [public-key.pem]   without a key, the product uses its group's
 //	set-device-token <product>            the token on standard input; empty removes it
 //	add-key <product> <name> [channel,…]  prints the new API key once
+//	add-group-key <group> <name> [channel,…]  the same, for every product in the group
 //	revoke-key <id>
 //	add-group <name> [description]
 //	set-group <product> <group|->
@@ -62,6 +63,8 @@ commands:
   add-key <product> <name> [channel,…]
                  make an upload API key for a product, optionally only some channels;
                  it's printed once
+  add-group-key <group> <name> [channel,…]
+                 the same for every product in a group, those added later included
   revoke-key <id>
                  stop an API key from working (the id is the part after espms_)
   add-group <name> [description]
@@ -118,7 +121,7 @@ func run(ctx context.Context, args []string, e env) int {
 		cmd, args = args[0], args[1:]
 	}
 	switch cmd {
-	case "add-product", "set-device-token", "add-key", "revoke-key", "add-group", "set-group", "set-group-key", "set-public-key":
+	case "add-product", "set-device-token", "add-key", "add-group-key", "revoke-key", "add-group", "set-group", "set-group-key", "set-public-key":
 		return manage(ctx, cmd, args, e)
 	case "backup", "restore":
 		if len(args) != 1 {
