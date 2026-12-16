@@ -1,7 +1,7 @@
 package server
 
 import (
-	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -14,11 +14,10 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
-	"github.com/richarddeweerd/esp-manager-server/internal/factory"
 	"github.com/richarddeweerd/esp-manager-server/internal/manifest"
+	"github.com/richarddeweerd/esp-manager-server/internal/publish"
 	"github.com/richarddeweerd/esp-manager-server/internal/store"
 )
 
@@ -45,16 +44,10 @@ func (s *Server) uploadRoutes(mux *http.ServeMux) {
 }
 
 // apiError is the JSON body of every failed API request.
-type apiError struct {
-	status  int
-	Code    string `json:"error"`
-	Message string `json:"message"`
-}
-
-func (e *apiError) Error() string { return e.Code + ": " + e.Message }
+type apiError = publish.Refusal
 
 func fail(status int, code, format string, args ...any) *apiError {
-	return &apiError{status: status, Code: code, Message: fmt.Sprintf(format, args...)}
+	return publish.Refuse(status, code, format, args...)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -65,26 +58,6 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	enc := json.NewEncoder(w)
 	enc.SetEscapeHTML(false)
 	enc.Encode(v)
-}
-
-// uploaded is a successful upload's answer.
-type uploaded struct {
-	Product   string `json:"product"`
-	Channel   string `json:"channel"`
-	Version   string `json:"version"`
-	SHA256    string `json:"sha256"`
-	Size      uint64 `json:"size"`
-	Downgrade bool   `json:"downgrade"`
-	Previous  string `json:"previous,omitempty"`
-	Unchanged bool   `json:"unchanged,omitempty"`
-	// Factory is the factory image stored with the release, when the upload had one.
-	Factory *factoryInfo `json:"factory,omitempty"`
-}
-
-type factoryInfo struct {
-	SHA256 string `json:"sha256"`
-	Size   int64  `json:"size"`
-	Chip   string `json:"chip"`
 }
 
 // uploadTimeout is how long an upload's body may take, from the moment its sender is known.
@@ -104,21 +77,48 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 	case errors.As(err, &ae):
 		s.log.InfoContext(r.Context(), "upload refused", "product", r.PathValue("product"),
 			"error", ae.Code, "message", ae.Message)
-		writeJSON(w, ae.status, ae)
+		writeJSON(w, ae.Status, ae)
 	case err != nil:
 		s.log.ErrorContext(r.Context(), "upload failed", "product", r.PathValue("product"), "error", err.Error())
 		writeJSON(w, http.StatusInternalServerError, fail(500, "internal", "the upload failed on the server"))
 	case res.Unchanged:
-		if res.Factory != nil {
-			s.log.InfoContext(r.Context(), "factory image added", "product", res.Product, "channel", res.Channel,
-				"version", res.Version, "chip", res.Factory.Chip)
-		}
+		s.logPublished(r.Context(), res, "")
 		writeJSON(w, http.StatusOK, res)
 	default:
-		s.log.InfoContext(r.Context(), "release published", "product", res.Product, "channel", res.Channel,
-			"version", res.Version, "previous", res.Previous, "downgrade", res.Downgrade)
+		s.logPublished(r.Context(), res, "")
 		writeJSON(w, http.StatusCreated, res)
 	}
+}
+
+// logPublished logs what an upload changed; by is the admin who sent it, "" for an API key.
+func (s *Server) logPublished(ctx context.Context, res *publish.Result, by string) {
+	args := []any{"product", res.Product, "channel", res.Channel, "version", res.Version}
+	if by != "" {
+		args = append(args, "by", by)
+	}
+	switch {
+	case res.Unchanged && res.Factory != nil:
+		s.log.InfoContext(ctx, "factory image added", append(args, "chip", res.Factory.Chip)...)
+	case !res.Unchanged:
+		s.log.InfoContext(ctx, "release published", append(args, "previous", res.Previous, "downgrade", res.Downgrade)...)
+	}
+}
+
+// publisher publishes uploads into the server's database and images folder.
+func (s *Server) publisher() *publish.Publisher {
+	return &publish.Publisher{DB: s.db, Images: serverImages{s}, MaxImageSize: s.cfg.MaxImageSize, Log: s.log.Error}
+}
+
+// serverImages is the images folder as publish.Library.
+type serverImages struct{ s *Server }
+
+func (l serverImages) Lock()   { l.s.images.Lock() }
+func (l serverImages) Unlock() { l.s.images.Unlock() }
+func (l serverImages) Place(product, sha string, f *publish.File) error {
+	return l.s.placeImage(product, sha, f)
+}
+func (l serverImages) Remove(product, sha string) error {
+	return os.Remove(l.s.imagePath(product, sha))
 }
 
 // form is what the multipart body held.
@@ -127,32 +127,21 @@ type form struct {
 	csrf     string
 	channel  string
 	manifest []byte
-	image    received
-	factory  received
-}
-
-// received is a file the form held, written to a temporary file under the images folder while
-// hashing it; file is nil when the form had none.
-type received struct {
-	file *os.File
-	size int64
-	sha  string
-}
-
-func (r *received) discard() {
-	if r.file != nil {
-		r.file.Close()
-		os.Remove(r.file.Name())
-		r.file = nil
-	}
+	// image and factory are nil when the form had none.
+	image, factory *publish.File
 }
 
 func (f *form) close() {
-	f.image.discard()
-	f.factory.discard()
+	f.image.Discard()
+	f.factory.Discard()
 }
 
-func (s *Server) doUpload(w http.ResponseWriter, r *http.Request) (*uploaded, error) {
+// upload is the form as an upload to product by actor.
+func (f *form) upload(product *store.Product, actor string) publish.Upload {
+	return publish.Upload{Product: product, Channel: f.channel, Manifest: f.manifest, Image: f.image, Factory: f.factory, Actor: actor}
+}
+
+func (s *Server) doUpload(w http.ResponseWriter, r *http.Request) (*publish.Result, error) {
 	ctx := r.Context()
 	token, ok := bearerToken(r)
 	if !ok {
@@ -183,183 +172,9 @@ func (s *Server) doUpload(w http.ResponseWriter, r *http.Request) (*uploaded, er
 	if err != nil {
 		return nil, err
 	}
-	if !store.ValidChannel(f.channel) {
-		return nil, fail(http.StatusBadRequest, "channel-invalid", "channel must be 1–32 of A–Z, a–z, 0–9, _ and -")
-	}
-	if !key.Allows(f.channel) {
-		return nil, fail(http.StatusForbidden, "forbidden", "this key can't upload to channel %s", f.channel)
-	}
-	return s.publishUpload(r, product, f, key.Actor())
-}
-
-// publishUpload runs the checks on an upload whose sender may publish to f.channel, and publishes
-// it. The API and the admin interface both come here.
-func (s *Server) publishUpload(r *http.Request, product *store.Product, f *form, actor string) (*uploaded, error) {
-	ctx := r.Context()
-	if !store.ValidChannel(f.channel) {
-		return nil, fail(http.StatusBadRequest, "channel-invalid", "channel must be 1–32 of A–Z, a–z, 0–9, _ and -")
-	}
-
-	// 1. The Manifest's form, and its signature being there.
-	if f.manifest == nil {
-		return nil, fail(http.StatusBadRequest, "manifest-invalid", "the form has no manifest")
-	}
-	m, err := manifest.Parse(f.manifest)
-	if err == nil {
-		err = m.Check(f.manifest)
-	}
-	if err != nil {
-		return nil, fail(http.StatusBadRequest, "manifest-invalid", "%v", err)
-	}
-	if m.ManifestSignature == "" {
-		return nil, fail(http.StatusBadRequest, "unsigned",
-			"the Manifest has no manifestSignature; sign it with EspManager 0.7.0's sign-firmware.py")
-	}
-
-	// 2. The image: the Manifest's size and SHA-256, and not too large.
-	if m.Size > uint64(s.cfg.MaxImageSize) {
-		return nil, fail(http.StatusRequestEntityTooLarge, "too-large",
-			"the image is %d bytes; this server takes at most %d (MAX_IMAGE_SIZE)", m.Size, s.cfg.MaxImageSize)
-	}
-	if f.image.file != nil {
-		if uint64(f.image.size) != m.Size {
-			return nil, fail(http.StatusBadRequest, "image-mismatch", "the image is %d bytes; the Manifest says %d", f.image.size, m.Size)
-		}
-		if f.image.sha != m.SHA256 {
-			return nil, fail(http.StatusBadRequest, "image-mismatch", "the image's SHA-256 is %s; the Manifest says %s", f.image.sha, m.SHA256)
-		}
-	} else {
-		size, err := store.ImageSize(ctx, s.db, product.ID, m.SHA256)
-		if errors.Is(err, store.ErrNotFound) {
-			return nil, fail(http.StatusBadRequest, "image-missing",
-				"%s has no image with SHA-256 %s yet; send it as image", product.Name, m.SHA256)
-		}
-		if err != nil {
-			return nil, err
-		}
-		if uint64(size) != m.Size {
-			return nil, fail(http.StatusBadRequest, "image-mismatch", "the stored image is %d bytes; the Manifest says %d", size, m.Size)
-		}
-	}
-
-	// 3. The signature, for the channel it's published on.
-	// The product's own key, else its group's.
-	key, err := product.KeyInEffect(ctx, s.db)
-	if err != nil {
-		return nil, err
-	}
-	if key.PEM == "" {
-		return nil, fail(http.StatusConflict, "no-public-key",
-			"product %s has no Public Key of its own and none from a group; set one before uploading", product.Name)
-	}
-	pub, err := manifest.ParsePublicKey(key.PEM)
-	if err != nil {
-		return nil, fmt.Errorf("product %s's Public Key: %w", product.Name, err)
-	}
-	if !manifest.Verify(pub, m.Statement(f.channel), m.ManifestSignature) {
-		whose := "of product " + product.Name
-		if key.Group != "" {
-			whose = "of group " + key.Group + ", which product " + product.Name + " uses"
-		}
-		return nil, fail(http.StatusBadRequest, "signature-invalid",
-			"manifestSignature doesn't verify for channel %s with the Public Key %s; sign the Manifest with --channel %s, with the Signing Key that belongs to that Public Key",
-			f.channel, whose, f.channel)
-	}
-
-	// What devices will be served must read the same and fit.
-	served, err := ServedManifest(string(f.manifest), m.SHA256)
-	if err != nil {
-		return nil, fail(http.StatusBadRequest, "manifest-invalid", "%v", err)
-	}
-	if len(served) > manifest.MaxSize {
-		return nil, fail(http.StatusBadRequest, "manifest-invalid",
-			"the Manifest as served is %d bytes, with url images/<sha256>.bin; devices read at most %d", len(served), manifest.MaxSize)
-	}
-	if again, err := manifest.Parse(served); err != nil || !bytes.Equal(again.Statement(f.channel), m.Statement(f.channel)) {
-		return nil, fmt.Errorf("the served Manifest reads differently from the uploaded one (%v)", err)
-	}
-
-	// 4. The factory image: laid out for an empty device, with exactly this image as its app.
-	fi, err := checkFactory(&f.factory, m)
-	if err != nil {
-		return nil, err
-	}
-
-	// 5. The version against the channel's, then publish.
-	downgrades, _ := m.DowngradeVersions()
-	rel := store.NewRelease{
-		Product: product, Channel: f.channel, Version: m.Version, SHA256: m.SHA256, Size: int64(m.Size),
-		Manifest: string(f.manifest), Downgrade: len(downgrades) > 0, UploadedBy: actor, Factory: fi,
-	}
-	if rel.Downgrade {
-		rel.DowngradeFrom = strings.Split(m.DowngradeFrom, ",")
-	}
-	s.images.Lock()
-	published, err := store.Publish(ctx, s.db, rel, func() error {
-		if err := s.placeImage(product.Name, m.SHA256, &f.image); err != nil {
-			return err
-		}
-		if fi != nil {
-			return s.placeImage(product.Name, fi.SHA256, &f.factory)
-		}
-		return nil
-	})
-	if err == nil && published.ReplacedFactory != "" {
-		// The database no longer knows it; a file left behind only takes space until the sweep.
-		if err := os.Remove(s.imagePath(product.Name, published.ReplacedFactory)); err != nil {
-			s.log.Error("removing a replaced factory image", "product", product.Name,
-				"sha256", published.ReplacedFactory, "error", err.Error())
-		}
-	}
-	s.images.Unlock()
-	var conflict *store.Conflict
-	if errors.As(err, &conflict) {
-		if conflict.Code == "downgrade-not-from-current" {
-			return nil, fail(http.StatusConflict, conflict.Code,
-				"%s serves %s, which this downgrade's downgradeFrom doesn't name, so devices running %s would ignore it. Sign it again with --downgrade-from %s",
-				f.channel, conflict.Current, conflict.Current, conflict.Current)
-		}
-		if conflict.Code == "older-than-current" {
-			return nil, fail(http.StatusConflict, conflict.Code,
-				"%s is older than %s, which %s serves. Devices that have %s ignore an older Manifest: make an earlier release current to hold back devices that haven't updated yet, or sign a downgrade (sign-firmware.py --downgrade-from %s) to bring them back",
-				m.Version, conflict.Current, f.channel, conflict.Current, conflict.Current)
-		}
-		return nil, fail(http.StatusConflict, conflict.Code, "%s is already on channel %s (current: %s)", m.Version, f.channel, conflict.Current)
-	}
-	if err != nil {
-		return nil, err
-	}
-	out := &uploaded{Product: product.Name, Channel: f.channel, Version: m.Version, SHA256: m.SHA256,
-		Size: m.Size, Downgrade: rel.Downgrade, Previous: published.Previous, Unchanged: published.Unchanged}
-	if fi != nil {
-		out.Factory = &factoryInfo{SHA256: fi.SHA256, Size: fi.Size, Chip: fi.Chip}
-	}
-	return out, nil
-}
-
-// checkFactory checks an uploaded factory image against the Manifest, and returns what to store
-// for it, or nil when the upload had none.
-func checkFactory(r *received, m *manifest.Manifest) (*store.FactoryImage, error) {
-	if r.file == nil {
-		return nil, nil
-	}
-	var problem *factory.Problem
-	img, err := factory.Read(r.file, r.size)
-	if errors.As(err, &problem) {
-		return nil, fail(http.StatusBadRequest, "factory-invalid", "the factory image: %v", problem)
-	}
-	if err != nil {
-		return nil, err
-	}
-	err = img.CheckApp(r.file, r.size, m.Size, m.SHA256)
-	if errors.As(err, &problem) {
-		return nil, fail(http.StatusBadRequest, "factory-mismatch", "the factory image: %v", problem)
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &store.FactoryImage{AppSHA256: m.SHA256, SHA256: r.sha, Size: r.size, Chip: img.Chip,
-		ChipID: img.ChipID, FlashSize: img.FlashSize}, nil
+	u := f.upload(product, key.Actor())
+	u.Allows = key.Allows
+	return s.publisher().Publish(ctx, u)
 }
 
 // readForm reads the multipart body, writing the image and factory image to temporary files under
@@ -428,11 +243,11 @@ func (s *Server) readForm(r *http.Request, csrf string) (*form, error) {
 				f.manifest = b
 			}
 		case name == "image":
-			if err := s.receive(&f.image, part, "image", s.cfg.MaxImageSize); err != nil {
+			if f.image, err = s.receive(part, "image", s.cfg.MaxImageSize); err != nil {
 				return f, err
 			}
 		case name == "factory":
-			if err := s.receive(&f.factory, part, "factory image", s.cfg.MaxImageSize+maxFactoryExtra); err != nil {
+			if f.factory, err = s.receive(part, "factory image", s.cfg.MaxImageSize+maxFactoryExtra); err != nil {
 				return f, err
 			}
 		default:
@@ -446,40 +261,41 @@ func (s *Server) readForm(r *http.Request, csrf string) (*form, error) {
 var errForgedForm = fail(http.StatusForbidden, "forbidden", "the form didn't come from this site's own page")
 
 // receive writes a file field of at most limit bytes to a temporary file. An empty one with no
-// file name is a browser's file field with no file chosen, and counts as none.
-func (s *Server) receive(f *received, part *multipart.Part, what string, limit int64) error {
+// file name is a browser's file field with no file chosen, and counts as none (nil). The file is
+// returned with an error too, so the form's close removes it.
+func (s *Server) receive(part *multipart.Part, what string, limit int64) (*publish.File, error) {
 	dir := filepath.Join(s.cfg.DataDir, "images", ".incoming")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
+		return nil, err
 	}
 	var rnd [8]byte
 	rand.Read(rnd[:])
 	tmp, err := os.OpenFile(filepath.Join(dir, hex.EncodeToString(rnd[:])), os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	f.file = tmp
+	f := &publish.File{Temp: tmp}
 	h := sha256.New()
 	n, err := io.Copy(io.MultiWriter(tmp, h), io.LimitReader(part, limit+1))
 	if err != nil {
-		return s.bodyError(err)
+		return f, s.bodyError(err)
 	}
 	if n > limit {
-		return fail(http.StatusRequestEntityTooLarge, "too-large", "the %s is over %d bytes", what, limit)
+		return f, fail(http.StatusRequestEntityTooLarge, "too-large", "the %s is over %d bytes", what, limit)
 	}
 	if n == 0 && part.FileName() == "" {
-		f.discard()
-		return nil
+		f.Discard()
+		return nil, nil
 	}
 	if n == 0 {
 		code := "image-mismatch"
 		if what != "image" {
 			code = "factory-invalid"
 		}
-		return fail(http.StatusBadRequest, code, "the %s is empty", what)
+		return f, fail(http.StatusBadRequest, code, "the %s is empty", what)
 	}
-	f.size, f.sha = n, hex.EncodeToString(h.Sum(nil))
-	return tmp.Sync()
+	f.Size, f.SHA256 = n, hex.EncodeToString(h.Sum(nil))
+	return f, tmp.Sync()
 }
 
 func (s *Server) bodyError(err error) error {
@@ -492,9 +308,9 @@ func (s *Server) bodyError(err error) error {
 
 // placeImage puts an uploaded image or factory image at images/<product>/<sha256>.bin. A file with
 // that name is already the same bytes, so it's kept. Without an upload, the file must be there.
-func (s *Server) placeImage(product, sha string, f *received) error {
+func (s *Server) placeImage(product, sha string, f *publish.File) error {
 	target := s.imagePath(product, sha)
-	if f.file == nil {
+	if f == nil {
 		if _, err := os.Stat(target); err != nil {
 			return fmt.Errorf("image %s/%s is in the database but not on disk: %w", product, sha, err)
 		}
@@ -506,11 +322,11 @@ func (s *Server) placeImage(product, sha string, f *received) error {
 	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
 		return err
 	}
-	if err := os.Rename(f.file.Name(), target); err != nil {
+	if err := os.Rename(f.Temp.Name(), target); err != nil {
 		return err
 	}
-	f.file.Close()
-	f.file = nil
+	f.Temp.Close()
+	f.Temp = nil
 	if d, err := os.Open(filepath.Dir(target)); err == nil {
 		d.Sync()
 		d.Close()
