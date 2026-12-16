@@ -126,43 +126,27 @@ type keyProblem struct{ msg string }
 func (e *keyProblem) Error() string { return e.msg }
 
 func (s *Server) setGroupKey(w http.ResponseWriter, r *http.Request) {
+	g := s.adminGroup(w, r)
+	if g == nil {
+		return
+	}
 	sess := s.session(r)
-	id, ok := groupID(r.PathValue("id"))
-	if !ok || id == 0 {
-		s.renderError(w, sess, http.StatusNotFound, "There's no such group.")
-		return
-	}
-	g, err := store.GroupByID(r.Context(), s.db, id)
-	if errors.Is(err, store.ErrNotFound) {
-		s.renderError(w, sess, http.StatusNotFound, "There's no such group.")
-		return
-	}
-	if err != nil {
-		s.pageError(w, r, sess, err)
-		return
-	}
 	pem, clear, err := keyForm(r)
 	if err != nil {
 		s.showProducts(w, r, http.StatusBadRequest, err.Error(), "", "")
 		return
 	}
-	if pem == g.PublicKeyPEM {
-		redirect(w, r, "/admin/products", "The group's Public Key is unchanged.")
-		return
-	}
-	users, err := store.GroupKeyUsers(r.Context(), s.db, g.ID)
+	c, err := store.ChangeGroupKey(r.Context(), s.db, g.ID, pem, r.PostForm.Get("confirm") == "1", sess.User.Actor())
 	if err != nil {
 		s.pageError(w, r, sess, err)
 		return
 	}
-	if g.PublicKeyPEM != "" && len(users) > 0 && r.PostForm.Get("confirm") != "1" {
-		s.render(w, http.StatusOK, "keychange", view{Title: "Change the Public Key of " + g.Name, Session: sess,
-			Data: keyChangeData{Action: r.URL.Path, Subject: "the group " + g.Name, Old: store.KeyFingerprint(g.PublicKeyPEM),
-				New: store.KeyFingerprint(pem), PEM: pem, Clear: clear, Products: users, Back: "/admin/products"}})
+	switch {
+	case c.Unchanged():
+		redirect(w, r, "/admin/products", "The group's Public Key is unchanged.")
 		return
-	}
-	if err := store.SetGroupKey(r.Context(), s.db, g.ID, pem, sess.User.Actor()); err != nil {
-		s.pageError(w, r, sess, err)
+	case !c.Applied:
+		s.confirmKeyChange(w, r, "the group "+g.Name, "Change the Public Key of "+g.Name, pem, clear, c, "/admin/products")
 		return
 	}
 	s.log.Info("group key changed", "group", g.Name, "key", store.KeyFingerprint(pem), "by", sess.User.Actor())
@@ -185,39 +169,34 @@ func (s *Server) setProductKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	back := "/admin/products/" + p.Name + "?tab=settings"
-	if pem == p.PublicKeyPEM {
+	stored := p.PublicKeyPEM
+	c, err := store.ChangeProductKey(r.Context(), s.db, p, pem, r.PostForm.Get("confirm") == "1", sess.User.Actor())
+	if err != nil {
+		s.pageError(w, r, sess, err)
+		return
+	}
+	switch {
+	case pem == stored:
 		redirect(w, r, back, "The Public Key is unchanged.")
 		return
-	}
-	before, err := p.KeyInEffect(r.Context(), s.db)
-	if err != nil {
-		s.pageError(w, r, sess, err)
-		return
-	}
-	next := *p
-	next.PublicKeyPEM = pem
-	after, err := next.KeyInEffect(r.Context(), s.db)
-	if err != nil {
-		s.pageError(w, r, sess, err)
-		return
-	}
-	if before.PEM != "" && after.PEM != before.PEM && r.PostForm.Get("confirm") != "1" {
-		s.render(w, http.StatusOK, "keychange", view{Title: "Change the Public Key of " + p.Name, Session: sess,
-			Data: keyChangeData{Action: r.URL.Path, Subject: p.Name, Old: store.KeyFingerprint(before.PEM),
-				New: store.KeyFingerprint(after.PEM), PEM: pem, Clear: clear, Products: []string{p.Name}, Back: back}})
-		return
-	}
-	if err := store.SetProductKey(r.Context(), s.db, p, pem, sess.User.Actor()); err != nil {
-		s.pageError(w, r, sess, err)
+	case !c.Applied:
+		s.confirmKeyChange(w, r, p.Name, "Change the Public Key of "+p.Name, pem, clear, c, back)
 		return
 	}
 	s.log.Info("product key changed", "product", p.Name, "key", store.KeyFingerprint(pem), "by", sess.User.Actor())
 	msg := "Set " + p.Name + "'s Public Key."
 	switch {
-	case clear && after.PEM != "":
+	case clear && c.New.PEM != "":
 		msg = p.Name + " uses the group's Public Key now."
 	case clear:
 		msg = "Removed " + p.Name + "'s Public Key. It refuses uploads until it has one."
 	}
 	redirect(w, r, back, msg)
+}
+
+// confirmKeyChange shows the confirmation page for a key change that waits for one.
+func (s *Server) confirmKeyChange(w http.ResponseWriter, r *http.Request, subject, title, pem string, clear bool, c store.KeyChange, back string) {
+	s.render(w, http.StatusOK, "keychange", view{Title: title, Session: s.session(r),
+		Data: keyChangeData{Action: r.URL.Path, Subject: subject, Old: store.KeyFingerprint(c.Old.PEM),
+			New: store.KeyFingerprint(c.New.PEM), PEM: pem, Clear: clear, Products: c.Products, Back: back}})
 }

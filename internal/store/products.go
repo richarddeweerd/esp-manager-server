@@ -9,10 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"strings"
 	"time"
-
-	"github.com/richarddeweerd/esp-manager-server/internal/manifest"
 )
 
 // ErrNotFound is returned when a product, channel, release or image doesn't exist.
@@ -299,82 +296,4 @@ func ImageKnown(ctx context.Context, db *sql.DB, product, sha string) (bool, err
 		(SELECT count(*) FROM factory_images f JOIN products p ON p.id = f.product_id WHERE p.name = ? AND f.sha256 = ?)`,
 		product, sha, product, sha).Scan(&n)
 	return n > 0, err
-}
-
-// CleanPublicKey checks a Public Key someone pasted and returns it as stored: "" for none, else
-// trimmed with one final newline. The error says, in the user's words, what's wrong.
-func CleanPublicKey(pem string) (string, error) {
-	pem = strings.TrimSpace(pem)
-	if pem == "" {
-		return "", nil
-	}
-	if _, err := manifest.ParsePublicKey(pem); err != nil {
-		return "", badInput("The Public Key: %v", err)
-	}
-	return pem + "\n", nil
-}
-
-// KeyInEffect is the Public Key a product's uploads are checked against: its own, else its
-// group's. PEM is "" when it has neither.
-type KeyInEffect struct {
-	PEM string
-	// Group names the group the key comes from; "" for the product's own key or none.
-	Group string
-}
-
-// KeyInEffect returns the Public Key product's uploads are checked against.
-func (p *Product) KeyInEffect(ctx context.Context, db *sql.DB) (KeyInEffect, error) {
-	if p.PublicKeyPEM != "" {
-		return KeyInEffect{PEM: p.PublicKeyPEM}, nil
-	}
-	if p.GroupID == 0 {
-		return KeyInEffect{}, nil
-	}
-	var k KeyInEffect
-	err := db.QueryRowContext(ctx, `SELECT public_key_pem, name FROM product_groups WHERE id = ?`, p.GroupID).
-		Scan(&k.PEM, &k.Group)
-	if errors.Is(err, sql.ErrNoRows) || (err == nil && k.PEM == "") {
-		return KeyInEffect{}, nil
-	}
-	return k, err
-}
-
-// KeyFingerprint names a Public Key for people: the first 16 hex digits of the SHA-256 of its
-// PEM text without whitespace, in groups of four. "" for none.
-func KeyFingerprint(pem string) string {
-	if pem == "" {
-		return ""
-	}
-	sum := sha256.Sum256([]byte(strings.Join(strings.Fields(pem), "")))
-	h := hex.EncodeToString(sum[:8])
-	return h[0:4] + " " + h[4:8] + " " + h[8:12] + " " + h[12:16]
-}
-
-// SetProductKey sets, changes or (with "") clears a product's own Public Key; without one it uses
-// its group's. Releases already published stay. The admin interface asks for a confirmation first
-// when this changes the key in effect.
-func SetProductKey(ctx context.Context, db *sql.DB, product *Product, publicKeyPEM, actor string) error {
-	publicKeyPEM, err := CleanPublicKey(publicKeyPEM)
-	if err != nil {
-		return err
-	}
-	if publicKeyPEM == product.PublicKeyPEM {
-		return nil
-	}
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `UPDATE products SET public_key_pem = ? WHERE id = ?`, publicKeyPEM, product.ID); err != nil {
-		return err
-	}
-	if err := audit(ctx, tx, actor, "set-public-key", product.Name, keyChangeDetail(map[string]any{}, product.PublicKeyPEM, publicKeyPEM)); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	product.PublicKeyPEM = publicKeyPEM
-	return nil
 }

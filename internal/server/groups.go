@@ -132,8 +132,7 @@ func (s *Server) setGroup(w http.ResponseWriter, r *http.Request) {
 		s.showProduct(w, r, p, http.StatusBadRequest, "Pick a group from the list.", "", "settings")
 		return
 	}
-	before := p.PublicKeyPEM
-	err := store.SetProductGroup(r.Context(), s.db, p, id, sess.User.Actor())
+	keptKey, err := store.SetProductGroup(r.Context(), s.db, p, id, sess.User.Actor())
 	if errors.Is(err, store.ErrNotFound) {
 		s.showProduct(w, r, p, http.StatusBadRequest, "That group no longer exists.", "", "settings")
 		return
@@ -143,7 +142,7 @@ func (s *Server) setGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	kept := ""
-	if before == "" && p.PublicKeyPEM != "" {
+	if keptKey {
 		kept = " It keeps its old group's Public Key as its own, so its devices still accept its releases."
 	}
 	if id == 0 {

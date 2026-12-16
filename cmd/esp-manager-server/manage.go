@@ -112,11 +112,11 @@ func manage(ctx context.Context, cmd string, args []string, e env) int {
 				}
 				id = g.ID
 			}
-			before := p.PublicKeyPEM
-			if err := store.SetProductGroup(ctx, db, p, id, cliActor); err != nil {
+			kept, err := store.SetProductGroup(ctx, db, p, id, cliActor)
+			if err != nil {
 				return err
 			}
-			if kept := p.PublicKeyPEM != "" && before == ""; kept {
+			if kept {
 				fmt.Fprintf(e.stdout, "%s keeps its old group's Public Key as its own\n", p.Name)
 			}
 			if id == 0 {
@@ -147,11 +147,9 @@ func manage(ctx context.Context, cmd string, args []string, e env) int {
 			if err != nil {
 				return err
 			}
-			users, err := store.GroupKeyUsers(ctx, db, g.ID)
+			// A command is its own confirmation: it applies the change and says whom it affects.
+			c, err := store.ChangeGroupKey(ctx, db, g.ID, key, true, cliActor)
 			if err != nil {
-				return err
-			}
-			if err := store.SetGroupKey(ctx, db, g.ID, key, cliActor); err != nil {
 				return err
 			}
 			if key == "" {
@@ -159,8 +157,8 @@ func manage(ctx context.Context, cmd string, args []string, e env) int {
 			} else {
 				fmt.Fprintf(e.stdout, "%s's Public Key is %s now\n", g.Name, store.KeyFingerprint(key))
 			}
-			if len(users) > 0 {
-				fmt.Fprintf(e.stdout, "it applies to: %s\n", strings.Join(users, ", "))
+			if len(c.Products) > 0 {
+				fmt.Fprintf(e.stdout, "it applies to: %s\n", strings.Join(c.Products, ", "))
 			}
 		case "set-public-key":
 			p, err := product(args[0])
@@ -171,13 +169,11 @@ func manage(ctx context.Context, cmd string, args []string, e env) int {
 			if err != nil {
 				return err
 			}
-			if err := store.SetProductKey(ctx, db, p, key, cliActor); err != nil {
-				return err
-			}
-			effect, err := p.KeyInEffect(ctx, db)
+			c, err := store.ChangeProductKey(ctx, db, p, key, true, cliActor)
 			if err != nil {
 				return err
 			}
+			effect := c.New
 			switch {
 			case effect.PEM == "":
 				fmt.Fprintf(e.stdout, "%s has no Public Key now: uploads are refused\n", p.Name)

@@ -42,10 +42,10 @@ func TestUploadsUseTheGroupsPublicKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SetProductGroup(ctx, f.s.db, lamp, lamps.ID, "test"); err != nil {
+	if _, err := store.SetProductGroup(ctx, f.s.db, lamp, lamps.ID, "test"); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SetGroupKey(ctx, f.s.db, lamps.ID, publicPEM(t, groupSigner), "test"); err != nil {
+	if _, err := store.ChangeGroupKey(ctx, f.s.db, lamps.ID, publicPEM(t, groupSigner), true, "test"); err != nil {
 		t.Fatal(err)
 	}
 	// Signed with another key: the message says it's the group's key that didn't verify.
@@ -146,6 +146,12 @@ func TestChangingAPublicKeyAsksFirst(t *testing.T) {
 	expectPage(t, b.get("/admin/products/lamp-r2?tab=settings"), 200, "No Public Key")
 	// Setting a key where none is in effect needs no confirmation.
 	expectRedirect(t, b.post("/admin/products/lamp-r2/key", url.Values{"public_key": {first}}), "/admin/products/lamp-r2?tab=settings")
+	// Its group has no key to go back to, so the button removes the key.
+	rec := b.get("/admin/products/lamp-r2?tab=settings")
+	expectPage(t, rec, 200, "Remove the Public Key")
+	if strings.Contains(rec.Body.String(), "Use the group's Public Key instead") {
+		t.Error("offers the group's Public Key, which the group doesn't have")
+	}
 	if n := auditCount(t, f.s, "set-group-key", localActor); n != 3 {
 		t.Errorf("%d set-group-key entries, want 3", n)
 	}
@@ -159,7 +165,7 @@ func TestGroupAPIKeyUploads(t *testing.T) {
 	f := newUploadFixture(t)
 	ctx := context.Background()
 	lamps, _ := store.CreateGroup(ctx, f.s.db, "Lamps", "", "test")
-	store.SetGroupKey(ctx, f.s.db, lamps.ID, publicPEM(t, f.signer), "test")
+	store.ChangeGroupKey(ctx, f.s.db, lamps.ID, publicPEM(t, f.signer), true, "test")
 	lamp, _ := store.CreateProduct(ctx, f.s.db, "lamp-r1", "")
 	store.SetProductGroup(ctx, f.s.db, lamp, lamps.ID, "test")
 	key, _, err := store.CreateGroupAPIKey(ctx, f.s.db, lamps, "ci", []string{"beta"}, "test")
