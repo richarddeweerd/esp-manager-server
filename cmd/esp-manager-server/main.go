@@ -14,7 +14,8 @@
 //	revoke-key <id>
 //	add-group <name> [description]
 //	set-group <product> <group|->
-//	set-group-key <group> <public-key.pem>
+//	set-group-key <group> <public-key.pem|none>
+//	set-public-key <product> <public-key.pem|none>
 package main
 
 import (
@@ -68,8 +69,12 @@ commands:
   set-group <product> <group|->
                  put a product in a group, or in none with -; a product that used its
                  old group's Public Key keeps it as its own
-  set-group-key <group> <public-key.pem>
-                 give a group without one a Public Key, for its products without their own
+  set-group-key <group> <public-key.pem|none>
+                 set, change or remove a group's Public Key, which its products without
+                 their own use; prints the products it applies to
+  set-public-key <product> <public-key.pem|none>
+                 set, change or remove a product's own Public Key; without one it uses
+                 its group's
 
   backup <file.tar.gz | ->
                  write the database and images to one file (or standard output)
@@ -113,7 +118,7 @@ func run(ctx context.Context, args []string, e env) int {
 		cmd, args = args[0], args[1:]
 	}
 	switch cmd {
-	case "add-product", "set-device-token", "add-key", "revoke-key", "add-group", "set-group", "set-group-key":
+	case "add-product", "set-device-token", "add-key", "revoke-key", "add-group", "set-group", "set-group-key", "set-public-key":
 		return manage(ctx, cmd, args, e)
 	case "backup", "restore":
 		if len(args) != 1 {

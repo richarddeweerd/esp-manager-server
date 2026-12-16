@@ -251,19 +251,13 @@ func SetProductGroup(ctx context.Context, db *sql.DB, product *Product, groupID 
 	return nil
 }
 
-// ErrGroupHasKey is returned when setting a group's Public Key while it has one: changing it
-// needs the confirmation that lists the products it affects.
-var ErrGroupHasKey = errors.New("the group has a Public Key already")
-
-// SetGroupKey gives a group without a Public Key one, which its products without their own then
-// use.
+// SetGroupKey sets, changes or (with "") clears a group's Public Key. Products in the group
+// without their own key use it from then on; releases already published stay. The admin
+// interface asks for a confirmation first when this changes a key in use (GroupKeyUsers).
 func SetGroupKey(ctx context.Context, db *sql.DB, id int64, publicKeyPEM, actor string) error {
 	publicKeyPEM, err := CleanPublicKey(publicKeyPEM)
 	if err != nil {
 		return err
-	}
-	if publicKeyPEM == "" {
-		return badInput("Paste the Public Key.")
 	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -278,14 +272,58 @@ func SetGroupKey(ctx context.Context, db *sql.DB, id int64, publicKeyPEM, actor 
 	if err != nil {
 		return err
 	}
-	if old != "" {
-		return ErrGroupHasKey
+	if old == publicKeyPEM {
+		return nil
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE product_groups SET public_key_pem = ? WHERE id = ?`, publicKeyPEM, id); err != nil {
 		return err
 	}
-	if err := audit(ctx, tx, actor, "set-group-key", "", map[string]any{"group": name, "key": KeyFingerprint(publicKeyPEM)}); err != nil {
+	if err := audit(ctx, tx, actor, "set-group-key", "", keyChangeDetail(map[string]any{"group": name}, old, publicKeyPEM)); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+// keyChangeDetail adds the fingerprints of a key change to an audit entry's details.
+func keyChangeDetail(detail map[string]any, old, new string) map[string]any {
+	detail["key"] = "none"
+	if new != "" {
+		detail["key"] = KeyFingerprint(new)
+	}
+	if old != "" {
+		detail["was"] = KeyFingerprint(old)
+	}
+	return detail
+}
+
+// GroupKeyUsers returns, by name, the products in a group that have no Public Key of their own:
+// the ones a change of the group's key applies to.
+func GroupKeyUsers(ctx context.Context, db *sql.DB, groupID int64) ([]string, error) {
+	rows, err := db.QueryContext(ctx, `SELECT name FROM products WHERE group_id = ? AND public_key_pem = '' ORDER BY name`, groupID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		out = append(out, name)
+	}
+	return out, rows.Err()
+}
+
+// GroupByID returns a group, or ErrNotFound.
+func GroupByID(ctx context.Context, db *sql.DB, id int64) (*Group, error) {
+	g := &Group{}
+	var created int64
+	err := db.QueryRowContext(ctx, `SELECT id, name, description, public_key_pem, created_at FROM product_groups WHERE id = ?`,
+		id).Scan(&g.ID, &g.Name, &g.Description, &g.PublicKeyPEM, &created)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	g.CreatedAt = time.Unix(created, 0)
+	return g, err
 }

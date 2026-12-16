@@ -198,7 +198,21 @@
   <p>Uploads are checked against <code>{{$d.KeyFingerprint}}</code>{{if $d.Key.Group}}, the Public Key of the group {{$d.Key.Group}}{{else}}, {{$p}}'s own Public Key{{end}}.</p>
   <details><summary>Show the key</summary><pre>{{$d.Key.PEM}}</pre></details>
   {{else}}
-  <p class="error">{{$p}} has no Public Key of its own and none from a group, so uploads are refused. Put it in a group with a Public Key, or give the group one on the <a href="/admin/products">product list</a>.</p>
+  <p class="error">{{$p}} has no Public Key of its own and none from a group, so uploads are refused. Give it one below, put it in a group with a Public Key, or give its group one on the <a href="/admin/products">product list</a>.</p>
+  {{end}}
+  <form method="post" action="{{$base}}/key">
+    <input type="hidden" name="csrf" value="{{$csrf}}">
+    <div class="field"><label for="own_key">{{if $d.Product.PublicKeyPEM}}New Public Key for {{$p}}{{else}}A Public Key of {{$p}}'s own{{end}}</label>
+      <textarea id="own_key" name="public_key" required placeholder="-----BEGIN PUBLIC KEY-----"></textarea>
+      <small>{{if $d.Key.PEM}}You'll see what the change means for {{$p}}'s devices before it's made.{{else}}The ECDSA P-256 key the sketch passes to <code>setPublicKey()</code>.{{end}}</small></div>
+    <button class="btn secondary">{{if $d.Product.PublicKeyPEM}}Change the Public Key{{else}}Set a Public Key{{end}}</button>
+  </form>
+  {{if $d.Product.PublicKeyPEM}}
+  <form method="post" action="{{$base}}/key">
+    <input type="hidden" name="csrf" value="{{$csrf}}">
+    <input type="hidden" name="clear" value="1">
+    <button class="btn secondary">{{if $d.GroupName}}Use the group's Public Key instead{{else}}Remove the Public Key{{end}}</button>
+  </form>
   {{end}}
 </section>
 <section class="panel">
