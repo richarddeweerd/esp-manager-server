@@ -74,7 +74,7 @@ func (s *Server) installPage(w http.ResponseWriter, r *http.Request) {
 		s.renderError(w, sess, http.StatusNotFound, p.Name+" has no channel "+channel+".")
 		return
 	}
-	rel, err := store.ServedRelease(r.Context(), s.db, p.ID, channel)
+	offer, err := store.ChannelOffer(r.Context(), s.db, p.ID, channel)
 	if errors.Is(err, store.ErrNotFound) {
 		s.renderError(w, sess, http.StatusNotFound, p.Name+" has no channel "+channel+".")
 		return
@@ -83,14 +83,10 @@ func (s *Server) installPage(w http.ResponseWriter, r *http.Request) {
 		s.pageError(w, r, sess, err)
 		return
 	}
-	fi, err := store.FactoryImageFor(r.Context(), s.db, p.ID, rel.SHA256)
-	if errors.Is(err, store.ErrNotFound) {
+	rel, fi := offer.Release, offer.Factory
+	if fi == nil {
 		s.renderError(w, sess, http.StatusNotFound, rel.Version+", the release "+channel+" serves, has no factory image. "+
 			"Upload its firmware.factory.bin with the Manifest to install it on new devices.")
-		return
-	}
-	if err != nil {
-		s.pageError(w, r, sess, err)
 		return
 	}
 	var buf strings.Builder
@@ -124,15 +120,11 @@ func (s *Server) offered(w http.ResponseWriter, r *http.Request) (*store.Product
 		s.renderError(w, nil, http.StatusNotFound, "This install link doesn't work (any more). Ask whoever gave it to you for a new one.")
 		return nil, nil, nil, false
 	}
-	var rel *store.Release
-	var fi *store.FactoryImage
+	var offer *store.Offer
 	if err == nil {
-		rel, err = store.OfferedRelease(r.Context(), s.db, p)
+		offer, err = store.InstallPageOffer(r.Context(), s.db, p)
 	}
-	if err == nil {
-		fi, err = store.FactoryImageFor(r.Context(), s.db, p.ID, rel.SHA256)
-	}
-	if errors.Is(err, store.ErrNotFound) {
+	if errors.Is(err, store.ErrNotFound) || (err == nil && offer.Factory == nil) {
 		s.renderError(w, nil, http.StatusServiceUnavailable, "Nothing can be installed from this page right now. Try again later.")
 		return nil, nil, nil, false
 	}
@@ -140,7 +132,7 @@ func (s *Server) offered(w http.ResponseWriter, r *http.Request) (*store.Product
 		s.pageError(w, r, nil, err)
 		return nil, nil, nil, false
 	}
-	return p, rel, fi, true
+	return p, offer.Release, offer.Factory, true
 }
 
 // publicInstallPage is the install page for anyone with the product's secret link: the release
@@ -180,9 +172,9 @@ func (s *Server) publicInstalled(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p, err := store.ProductByInstallSlug(r.Context(), s.db, r.PathValue("slug"))
-	var rel *store.Release
+	var offer *store.Offer
 	if err == nil {
-		rel, err = store.OfferedRelease(r.Context(), s.db, p)
+		offer, err = store.InstallPageOffer(r.Context(), s.db, p)
 	}
 	if errors.Is(err, store.ErrNotFound) {
 		http.Error(w, "no such install page", http.StatusNotFound)
@@ -193,6 +185,7 @@ func (s *Server) publicInstalled(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "the server failed", http.StatusInternalServerError)
 		return
 	}
+	rel := offer.Release
 	s.counts.Add(p.ID, store.CountInstall, strconv.FormatInt(rel.ID, 10))
 	s.log.Info("device installed from the public page", "product", p.Name, "version", rel.Version)
 	w.WriteHeader(http.StatusNoContent)

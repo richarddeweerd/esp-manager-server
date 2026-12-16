@@ -16,6 +16,7 @@ All notable changes to esp-manager-server are recorded here. The format follows 
 - Internal: publishing a release is its own package, `internal/publish`, which the upload API and the admin upload form share, with tests of its own (#23).
 - Internal: the image files are one package, `internal/images`, which owns their layout, their lock, reading them with the size check, and the sweep; backups use its names (#24).
 - Internal: every change in the store checks its input and writes its audit entry in the same transaction; refusals are `BadInput` (400) or `Refused` (409), and the admin pages turn them into answers in one place (#25).
+- Internal: what a channel serves and what an install page offers are read in one place, `store/served.go`, by devices, the admin pages, publishing and *Make current* (#26).
 
 ## [0.5.0] - 2026-12-16
 

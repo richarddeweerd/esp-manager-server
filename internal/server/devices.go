@@ -67,7 +67,7 @@ func (s *Server) manifest(w http.ResponseWriter, r *http.Request) {
 	if p == nil {
 		return
 	}
-	current, err := store.Current(r.Context(), s.db, p.ID, channel)
+	current, err := store.ServedRelease(r.Context(), s.db, p.ID, channel)
 	if errors.Is(err, store.ErrNotFound) {
 		deviceError(w, http.StatusNotFound, "no release on this channel")
 		return

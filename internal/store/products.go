@@ -326,28 +326,6 @@ func SetDeviceToken(ctx context.Context, db *sql.DB, product *Product, token, ac
 	return nil
 }
 
-// CurrentRelease is what a channel serves.
-type CurrentRelease struct {
-	Version  string
-	SHA256   string
-	Manifest string
-}
-
-// Current returns the release a product's channel serves, or ErrNotFound when the channel has
-// none.
-func Current(ctx context.Context, db *sql.DB, productID int64, channel string) (*CurrentRelease, error) {
-	r := &CurrentRelease{}
-	err := db.QueryRowContext(ctx, `
-		SELECT r.version, r.sha256, r.manifest
-		FROM channels c JOIN releases r ON r.id = c.current_release_id
-		WHERE c.product_id = ? AND c.name = ?`, productID, channel).
-		Scan(&r.Version, &r.SHA256, &r.Manifest)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrNotFound
-	}
-	return r, err
-}
-
 // ImageSize returns the size of a product's stored image, or ErrNotFound.
 func ImageSize(ctx context.Context, db *sql.DB, productID int64, sha string) (int64, error) {
 	var size int64

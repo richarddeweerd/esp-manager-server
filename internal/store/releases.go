@@ -83,11 +83,12 @@ func Publish(ctx context.Context, db *sql.DB, r NewRelease, placeImage func() er
 
 	out := &Published{}
 	var currentManifest string
-	err = tx.QueryRowContext(ctx, `
-		SELECT r.version, r.manifest FROM channels c JOIN releases r ON r.id = c.current_release_id
-		WHERE c.product_id = ? AND c.name = ?`, r.Product.ID, r.Channel).Scan(&out.Previous, &currentManifest)
+	current, err := servedRelease(ctx, tx, r.Product.ID, r.Channel)
+	if err == nil {
+		out.Previous, currentManifest = current.Version, current.Manifest
+	}
 	switch {
-	case errors.Is(err, sql.ErrNoRows):
+	case errors.Is(err, ErrNotFound):
 	case err != nil:
 		return nil, err
 	case currentManifest == r.Manifest:

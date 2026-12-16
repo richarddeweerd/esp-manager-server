@@ -15,15 +15,6 @@ var ErrCurrent = errors.New("the release is its channel's current release")
 // ErrOffered is returned when deleting the release the public install page offers, pinned.
 var ErrOffered = errors.New("the public install page offers the release")
 
-// OfferedRelease returns the release the product's public install page offers: the pinned one,
-// or its channel's current one; ErrNotFound when the channel serves nothing.
-func OfferedRelease(ctx context.Context, db *sql.DB, product *Product) (*Release, error) {
-	if product.Install.ReleaseID != 0 {
-		return ReleaseByID(ctx, db, product.ID, product.Install.ReleaseID)
-	}
-	return ServedRelease(ctx, db, product.ID, product.Install.Channel)
-}
-
 // ProductSummary is a product as the product list shows it.
 type ProductSummary struct {
 	Name          string
@@ -156,21 +147,13 @@ func Channels(ctx context.Context, db *sql.DB, productID int64) ([]*Channel, err
 
 // ReleaseByID returns one of the product's releases, or ErrNotFound.
 func ReleaseByID(ctx context.Context, db *sql.DB, productID, id int64) (*Release, error) {
-	r, err := scanRelease(db.QueryRowContext(ctx, `SELECT `+releaseColumns+`
-		FROM releases r JOIN images i ON i.product_id = r.product_id AND i.sha256 = r.sha256
-		WHERE r.product_id = ? AND r.id = ?`, productID, id).Scan)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrNotFound
-	}
-	return r, err
+	return releaseByID(ctx, db, productID, id)
 }
 
-// ServedRelease returns the release a channel of the product serves, or ErrNotFound.
-func ServedRelease(ctx context.Context, db *sql.DB, productID int64, channel string) (*Release, error) {
-	r, err := scanRelease(db.QueryRowContext(ctx, `SELECT `+releaseColumns+`
-		FROM channels c JOIN releases r ON r.id = c.current_release_id
-		JOIN images i ON i.product_id = r.product_id AND i.sha256 = r.sha256
-		WHERE c.product_id = ? AND c.name = ?`, productID, channel).Scan)
+func releaseByID(ctx context.Context, q queryer, productID, id int64) (*Release, error) {
+	r, err := scanRelease(q.QueryRowContext(ctx, `SELECT `+releaseColumns+`
+		FROM releases r JOIN images i ON i.product_id = r.product_id AND i.sha256 = r.sha256
+		WHERE r.product_id = ? AND r.id = ?`, productID, id).Scan)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -185,18 +168,15 @@ func MakeCurrent(ctx context.Context, db *sql.DB, product *Product, id int64, ac
 		return "", err
 	}
 	defer tx.Rollback()
-	var channel, version, previous string
-	err = tx.QueryRowContext(ctx, `
-		SELECT r.channel, r.version, cur.version FROM releases r
-		JOIN channels c ON c.product_id = r.product_id AND c.name = r.channel
-		JOIN releases cur ON cur.id = c.current_release_id
-		WHERE r.product_id = ? AND r.id = ?`, product.ID, id).Scan(&channel, &version, &previous)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", ErrNotFound
-	}
+	r, err := releaseByID(ctx, tx, product.ID, id)
 	if err != nil {
 		return "", err
 	}
+	cur, err := servedRelease(ctx, tx, product.ID, r.Channel)
+	if err != nil {
+		return "", err
+	}
+	channel, version, previous := r.Channel, r.Version, cur.Version
 	if _, err := tx.ExecContext(ctx, `UPDATE channels SET current_release_id = ?, changed_at = ?
 		WHERE product_id = ? AND name = ?`, id, time.Now().Unix(), product.ID, channel); err != nil {
 		return "", err

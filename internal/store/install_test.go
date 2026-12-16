@@ -23,7 +23,7 @@ func TestInstallPage(t *testing.T) {
 	if err != nil || got.Install.On() || got.Install.Channel != "stable" {
 		t.Fatalf("%+v %v", got, err)
 	}
-	if r, err := OfferedRelease(ctx, db, got); err != nil || r.Version != "1.1.0" {
+	if r, err := offeredRelease(ctx, db, got); err != nil || r.Version != "1.1.0" {
 		t.Fatalf("offered %+v %v", r, err)
 	}
 
@@ -53,7 +53,7 @@ func TestInstallPage(t *testing.T) {
 	}
 	// It follows the channel.
 	release(t, db, p, "stable", "1.3.0", sha('d'))
-	if r, _ := OfferedRelease(ctx, db, got); r.Version != "1.3.0" {
+	if r, _ := offeredRelease(ctx, db, got); r.Version != "1.3.0" {
 		t.Errorf("following stable offers %s", r.Version)
 	}
 
@@ -66,7 +66,7 @@ func TestInstallPage(t *testing.T) {
 	if err := UpdateInstallPage(ctx, db, p, "offer", "channel:beta", "Ann"); err != nil {
 		t.Fatal(err)
 	}
-	if r, _ := OfferedRelease(ctx, db, p); r.Version != "1.2.0-beta.1" {
+	if r, _ := offeredRelease(ctx, db, p); r.Version != "1.2.0-beta.1" {
 		t.Errorf("beta offers %s", r.Version)
 	}
 	channels, _ := Channels(ctx, db, p.ID)
@@ -83,7 +83,7 @@ func TestInstallPage(t *testing.T) {
 	if err := UpdateInstallPage(ctx, db, p, "offer", pin, "Ann"); err != nil {
 		t.Fatal(err)
 	}
-	if r, _ := OfferedRelease(ctx, db, p); r.Version != "1.0.0" {
+	if r, _ := offeredRelease(ctx, db, p); r.Version != "1.0.0" {
 		t.Errorf("pinned offers %s", r.Version)
 	}
 	// Another product's release can't be pinned.

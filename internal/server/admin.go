@@ -131,7 +131,7 @@ type productData struct {
 	MaxImageSize int64
 	// Manifest fetches by channel, image downloads by SHA-256, and boards installed from the
 	// public page by release id.
-	Fetches, Downloads, Installs map[string]store.Counts
+	Fetches, Downloads map[string]store.Counts
 	// InstallURL is the public install page's link, "" while it's off; InstallOffer is the release
 	// it offers, nil when its channel serves nothing.
 	InstallURL   string
@@ -183,19 +183,21 @@ func (s *Server) showProduct(w http.ResponseWriter, r *http.Request, p *store.Pr
 		s.pageError(w, r, sess, err)
 		return
 	}
-	installs, err := store.ProductCounts(r.Context(), s.db, p.ID, store.CountInstall, now)
-	if err != nil {
-		s.pageError(w, r, sess, err)
-		return
-	}
-	offer, err := store.OfferedRelease(r.Context(), s.db, p)
+	offer, err := store.InstallPageOffer(r.Context(), s.db, p)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		s.pageError(w, r, sess, err)
 		return
 	}
 	d := productData{Tab: tab, Product: p, Groups: groups, Channels: channels, Keys: keys, PublicURL: s.cfg.PublicURL.String(),
-		Channel: channel, MaxImageSize: s.cfg.MaxImageSize, Fetches: fetches, Downloads: downloads, Installs: installs,
-		InstallOffer: offer}
+		Channel: channel, MaxImageSize: s.cfg.MaxImageSize, Fetches: fetches, Downloads: downloads}
+	var offeredID int64
+	if offer != nil {
+		d.InstallOffer, offeredID = offer.Release, offer.Release.ID
+	}
+	if d.InstallsOffered, d.InstallsAll, err = store.InstallCounts(r.Context(), s.db, p.ID, offeredID, now); err != nil {
+		s.pageError(w, r, sess, err)
+		return
+	}
 	if p.Install.On() {
 		d.InstallURL = d.PublicURL + "/install/" + p.Install.Slug
 	}
@@ -204,15 +206,6 @@ func (s *Server) showProduct(w http.ResponseWriter, r *http.Request, p *store.Pr
 		return
 	}
 	d.KeyFingerprint = store.KeyFingerprint(d.Key.PEM)
-	for id, c := range installs {
-		if offer != nil && id == strconv.FormatInt(offer.ID, 10) {
-			d.InstallsOffered = c
-		}
-		d.InstallsAll.Today += c.Today
-		d.InstallsAll.Week += c.Week
-		d.InstallsAll.Month += c.Month
-		d.InstallsAll.All += c.All
-	}
 	for _, g := range groups {
 		if g.ID == p.GroupID {
 			d.GroupName = g.Name
@@ -375,7 +368,7 @@ func (s *Server) releasePage(w http.ResponseWriter, r *http.Request) {
 	}
 	sess := s.session(r)
 	d := releaseData{Product: p, Release: rel}
-	cur, err := store.Current(r.Context(), s.db, p.ID, rel.Channel)
+	cur, err := store.ServedRelease(r.Context(), s.db, p.ID, rel.Channel)
 	if err != nil {
 		s.pageError(w, r, sess, err)
 		return

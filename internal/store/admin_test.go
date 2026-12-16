@@ -156,7 +156,7 @@ func TestHistoryMakeCurrentAndDelete(t *testing.T) {
 	if err != nil || previous != "1.2.0" {
 		t.Fatalf("MakeCurrent: %q %v", previous, err)
 	}
-	cur, _ := Current(ctx, db, p.ID, "stable")
+	cur, _ := ServedRelease(ctx, db, p.ID, "stable")
 	if cur.Version != "1.0.0" {
 		t.Errorf("stable serves %s", cur.Version)
 	}
