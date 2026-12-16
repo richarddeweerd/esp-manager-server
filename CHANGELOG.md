@@ -4,6 +4,10 @@ All notable changes to esp-manager-server are recorded here. The format follows 
 
 ## [Unreleased]
 
+### Added
+
+- A group can hold a Public Key for its products (#17). A product's own Public Key is now optional: its uploads are checked against its own key, else its group's, and a product with neither refuses uploads (`409 no-public-key`). Set a group's key under *Edit group* on the product list or with `set-group-key <group> <public-key.pem>`; `add-product` takes the key as optional. The product's *Settings* tab shows the key in effect and where it comes from. A product that uses its group's key keeps that key as its own when it leaves the group, so its devices still accept its releases. Database schema version 5: back up before upgrading.
+
 ## [0.4.1] - 2026-12-15
 
 ### Fixed

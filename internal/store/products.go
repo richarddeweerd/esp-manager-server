@@ -50,8 +50,9 @@ func ValidSHA256(s string) bool { return sha256Hex.MatchString(s) }
 
 // Product is one firmware served under /<name>/.
 type Product struct {
-	ID           int64
-	Name         string
+	ID   int64
+	Name string
+	// PublicKeyPEM is the product's own Public Key, "" when it uses its group's (see KeyInEffect).
 	PublicKeyPEM string
 	// GroupID is the product's group, 0 for none.
 	GroupID int64
@@ -85,15 +86,16 @@ func (p *Product) TokenMatches(token string) bool {
 	return subtle.ConstantTimeCompare(sum[:], p.deviceToken) == 1
 }
 
-// CreateProduct adds a product; publicKeyPEM must be an ECDSA P-256 Public Key.
+// CreateProduct adds a product; publicKeyPEM must be an ECDSA P-256 Public Key, or "" for a
+// product that uses its group's.
 func CreateProduct(ctx context.Context, db *sql.DB, name, publicKeyPEM string) (*Product, error) {
 	if err := CheckProductName(name); err != nil {
 		return nil, err
 	}
-	if _, err := manifest.ParsePublicKey(publicKeyPEM); err != nil {
-		return nil, fmt.Errorf("the Public Key: %w", err)
+	publicKeyPEM, err := CleanPublicKey(publicKeyPEM)
+	if err != nil {
+		return nil, err
 	}
-	publicKeyPEM = strings.TrimSpace(publicKeyPEM) + "\n"
 	res, err := db.ExecContext(ctx,
 		`INSERT INTO products (name, public_key_pem, created_at) VALUES (?, ?, ?)`,
 		name, publicKeyPEM, time.Now().Unix())
@@ -297,4 +299,53 @@ func ImageKnown(ctx context.Context, db *sql.DB, product, sha string) (bool, err
 		(SELECT count(*) FROM factory_images f JOIN products p ON p.id = f.product_id WHERE p.name = ? AND f.sha256 = ?)`,
 		product, sha, product, sha).Scan(&n)
 	return n > 0, err
+}
+
+// CleanPublicKey checks a Public Key someone pasted and returns it as stored: "" for none, else
+// trimmed with one final newline. The error says, in the user's words, what's wrong.
+func CleanPublicKey(pem string) (string, error) {
+	pem = strings.TrimSpace(pem)
+	if pem == "" {
+		return "", nil
+	}
+	if _, err := manifest.ParsePublicKey(pem); err != nil {
+		return "", badInput("The Public Key: %v", err)
+	}
+	return pem + "\n", nil
+}
+
+// KeyInEffect is the Public Key a product's uploads are checked against: its own, else its
+// group's. PEM is "" when it has neither.
+type KeyInEffect struct {
+	PEM string
+	// Group names the group the key comes from; "" for the product's own key or none.
+	Group string
+}
+
+// KeyInEffect returns the Public Key product's uploads are checked against.
+func (p *Product) KeyInEffect(ctx context.Context, db *sql.DB) (KeyInEffect, error) {
+	if p.PublicKeyPEM != "" {
+		return KeyInEffect{PEM: p.PublicKeyPEM}, nil
+	}
+	if p.GroupID == 0 {
+		return KeyInEffect{}, nil
+	}
+	var k KeyInEffect
+	err := db.QueryRowContext(ctx, `SELECT public_key_pem, name FROM product_groups WHERE id = ?`, p.GroupID).
+		Scan(&k.PEM, &k.Group)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && k.PEM == "") {
+		return KeyInEffect{}, nil
+	}
+	return k, err
+}
+
+// KeyFingerprint names a Public Key for people: the first 16 hex digits of the SHA-256 of its
+// PEM text without whitespace, in groups of four. "" for none.
+func KeyFingerprint(pem string) string {
+	if pem == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(strings.Join(strings.Fields(pem), "")))
+	h := hex.EncodeToString(sum[:8])
+	return h[0:4] + " " + h[4:8] + " " + h[8:12] + " " + h[12:16]
 }

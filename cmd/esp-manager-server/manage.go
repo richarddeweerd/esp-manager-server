@@ -16,7 +16,7 @@ import (
 const cliActor = "command line"
 
 func manage(ctx context.Context, cmd string, args []string, e env) int {
-	want := map[string][2]int{"add-product": {2, 2}, "set-device-token": {1, 1}, "add-key": {2, 3}, "revoke-key": {1, 1},
+	want := map[string][2]int{"add-product": {1, 2}, "set-group-key": {2, 2}, "set-device-token": {1, 1}, "add-key": {2, 3}, "revoke-key": {1, 1},
 		"add-group": {1, 2}, "set-group": {2, 2}}[cmd]
 	if len(args) < want[0] || len(args) > want[1] {
 		fmt.Fprint(e.stderr, usage)
@@ -44,9 +44,12 @@ func manage(ctx context.Context, cmd string, args []string, e env) int {
 	err = func() error {
 		switch cmd {
 		case "add-product":
-			key, err := e.readFile(args[1])
-			if err != nil {
-				return err
+			// Without a key the product uses its group's, once it's in one.
+			var key []byte
+			if len(args) == 2 {
+				if key, err = e.readFile(args[1]); err != nil {
+					return err
+				}
 			}
 			p, err := store.CreateProduct(ctx, db, args[0], string(key))
 			if err != nil {
@@ -117,14 +120,34 @@ func manage(ctx context.Context, cmd string, args []string, e env) int {
 				}
 				id = g.ID
 			}
+			before := p.PublicKeyPEM
 			if err := store.SetProductGroup(ctx, db, p, id, cliActor); err != nil {
 				return err
+			}
+			if kept := p.PublicKeyPEM != "" && before == ""; kept {
+				fmt.Fprintf(e.stdout, "%s keeps its old group's Public Key as its own\n", p.Name)
 			}
 			if id == 0 {
 				fmt.Fprintf(e.stdout, "%s is in no group now\n", p.Name)
 			} else {
 				fmt.Fprintf(e.stdout, "%s is in %s now\n", p.Name, args[1])
 			}
+		case "set-group-key":
+			g, err := store.GroupByName(ctx, db, args[0])
+			if errors.Is(err, store.ErrNotFound) {
+				return fmt.Errorf("there's no group %q", args[0])
+			} else if err != nil {
+				return err
+			}
+			key, err := e.readFile(args[1])
+			if err != nil {
+				return err
+			}
+			if err := store.SetGroupKey(ctx, db, g.ID, string(key), cliActor); err != nil {
+				return err
+			}
+			fmt.Fprintf(e.stdout, "%s's products without their own Public Key use %s now\n", g.Name,
+				store.KeyFingerprint(string(key)))
 		case "revoke-key":
 			id := strings.TrimPrefix(args[0], "espms_")
 			id, _, _ = strings.Cut(id, "_")

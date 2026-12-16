@@ -8,12 +8,13 @@
 // and commands that change the data in DATA_DIR, for setting a server up before its admin
 // interface is used, or from scripts (docker exec … esp-manager-server add-product …):
 //
-//	add-product <name> <public-key.pem>
+//	add-product <name> [public-key.pem]   without a key, the product uses its group's
 //	set-device-token <product>            the token on standard input; empty removes it
 //	add-key <product> <name> [channel,…]  prints the new API key once
 //	revoke-key <id>
 //	add-group <name> [description]
 //	set-group <product> <group|->
+//	set-group-key <group> <public-key.pem>
 package main
 
 import (
@@ -52,8 +53,9 @@ commands:
   healthcheck    exit 0 when the server on this machine answers /healthz
   version        print the version
 
-  add-product <name> <public-key.pem>
-                 add a product with the Public Key its Manifests are checked with
+  add-product <name> [public-key.pem]
+                 add a product with the Public Key its Manifests are checked with;
+                 without one it uses its group's
   set-device-token <product>
                  make devices send a token, read from standard input (empty removes it)
   add-key <product> <name> [channel,…]
@@ -62,9 +64,12 @@ commands:
   revoke-key <id>
                  stop an API key from working (the id is the part after espms_)
   add-group <name> [description]
-                 add a product group, which only organises the admin interface's list
+                 add a product group
   set-group <product> <group|->
-                 put a product in a group, or in none with -
+                 put a product in a group, or in none with -; a product that used its
+                 old group's Public Key keeps it as its own
+  set-group-key <group> <public-key.pem>
+                 give a group without one a Public Key, for its products without their own
 
   backup <file.tar.gz | ->
                  write the database and images to one file (or standard output)
@@ -108,7 +113,7 @@ func run(ctx context.Context, args []string, e env) int {
 		cmd, args = args[0], args[1:]
 	}
 	switch cmd {
-	case "add-product", "set-device-token", "add-key", "revoke-key", "add-group", "set-group":
+	case "add-product", "set-device-token", "add-key", "revoke-key", "add-group", "set-group", "set-group-key":
 		return manage(ctx, cmd, args, e)
 	case "backup", "restore":
 		if len(args) != 1 {

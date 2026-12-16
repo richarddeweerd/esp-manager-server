@@ -241,14 +241,27 @@ func (s *Server) publishUpload(r *http.Request, product *store.Product, f *form,
 	}
 
 	// 3. The signature, for the channel it's published on.
-	pub, err := manifest.ParsePublicKey(product.PublicKeyPEM)
+	// The product's own key, else its group's.
+	key, err := product.KeyInEffect(ctx, s.db)
+	if err != nil {
+		return nil, err
+	}
+	if key.PEM == "" {
+		return nil, fail(http.StatusConflict, "no-public-key",
+			"product %s has no Public Key of its own and none from a group; set one before uploading", product.Name)
+	}
+	pub, err := manifest.ParsePublicKey(key.PEM)
 	if err != nil {
 		return nil, fmt.Errorf("product %s's Public Key: %w", product.Name, err)
 	}
 	if !manifest.Verify(pub, m.Statement(f.channel), m.ManifestSignature) {
+		whose := "of product " + product.Name
+		if key.Group != "" {
+			whose = "of group " + key.Group + ", which product " + product.Name + " uses"
+		}
 		return nil, fail(http.StatusBadRequest, "signature-invalid",
-			"manifestSignature doesn't verify for channel %s with the Public Key of product %s; sign the Manifest with --channel %s, with the Signing Key that belongs to that Public Key",
-			f.channel, product.Name, f.channel)
+			"manifestSignature doesn't verify for channel %s with the Public Key %s; sign the Manifest with --channel %s, with the Signing Key that belongs to that Public Key",
+			f.channel, whose, f.channel)
 	}
 
 	// What devices will be served must read the same and fit.

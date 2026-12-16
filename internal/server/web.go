@@ -34,8 +34,9 @@ const contentSecurityPolicy = "default-src 'none'; style-src 'self'; img-src 'se
 	"frame-ancestors 'none'; base-uri 'none'"
 
 var templateFuncs = template.FuncMap{
-	"date":     func(t time.Time) string { return t.UTC().Format("2006-01-02") },
-	"datetime": func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04 UTC") },
+	"date":        func(t time.Time) string { return t.UTC().Format("2006-01-02") },
+	"fingerprint": store.KeyFingerprint,
+	"datetime":    func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04 UTC") },
 	"short": func(s string) string {
 		if len(s) > 12 {
 			return s[:12]

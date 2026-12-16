@@ -9,6 +9,7 @@
       <span class="chip">{{len $d.Channels}} channel{{if ne (len $d.Channels) 1}}s{{end}}</span>
       {{if $d.Product.RequiresToken}}<span class="chip ok">Device token required</span>{{else}}<span class="chip warn">Open to any device</span>{{end}}
       <span class="chip">{{$d.ActiveKeys}} API key{{if ne $d.ActiveKeys 1}}s{{end}}</span>
+      {{if not $d.Key.PEM}}<span class="chip warn">No Public Key</span>{{end}}
     </p>
   </div>
   <a class="btn" href="{{$base}}?tab=upload">Upload release</a>
@@ -189,6 +190,15 @@
   </form>
   {{else}}
   <p class="muted">No groups yet. Create them on the <a href="/admin/products">product list</a>.</p>
+  {{end}}
+</section>
+<section class="panel">
+  <h2>Public Key</h2>
+  {{if $d.Key.PEM}}
+  <p>Uploads are checked against <code>{{$d.KeyFingerprint}}</code>{{if $d.Key.Group}}, the Public Key of the group {{$d.Key.Group}}{{else}}, {{$p}}'s own Public Key{{end}}.</p>
+  <details><summary>Show the key</summary><pre>{{$d.Key.PEM}}</pre></details>
+  {{else}}
+  <p class="error">{{$p}} has no Public Key of its own and none from a group, so uploads are refused. Put it in a group with a Public Key, or give the group one on the <a href="/admin/products">product list</a>.</p>
   {{end}}
 </section>
 <section class="panel">
