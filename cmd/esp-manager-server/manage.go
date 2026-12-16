@@ -82,7 +82,7 @@ func manage(ctx context.Context, cmd string, args []string, e env) int {
 			if err != nil {
 				return err
 			}
-			key, _, err := store.CreateAPIKey(ctx, db, p, args[1], channelArg(args), cliActor)
+			key, _, err := store.CreateAPIKey(ctx, db, store.ProductKeys(p), args[1], channelArg(args), cliActor)
 			if err != nil {
 				return err
 			}
@@ -131,7 +131,7 @@ func manage(ctx context.Context, cmd string, args []string, e env) int {
 			} else if err != nil {
 				return err
 			}
-			key, _, err := store.CreateGroupAPIKey(ctx, db, g, args[1], channelArg(args), cliActor)
+			key, _, err := store.CreateAPIKey(ctx, db, store.GroupKeys(g), args[1], channelArg(args), cliActor)
 			if err != nil {
 				return err
 			}
@@ -183,9 +183,8 @@ func manage(ctx context.Context, cmd string, args []string, e env) int {
 				fmt.Fprintf(e.stdout, "%s's Public Key is %s now\n", p.Name, store.KeyFingerprint(effect.PEM))
 			}
 		case "revoke-key":
-			id := strings.TrimPrefix(args[0], "espms_")
-			id, _, _ = strings.Cut(id, "_")
-			if err := store.RevokeAPIKey(ctx, db, id, cliActor); errors.Is(err, store.ErrNotFound) {
+			id := store.APIKeyID(args[0])
+			if err := store.RevokeAPIKey(ctx, db, nil, args[0], cliActor); errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrRevoked) {
 				return fmt.Errorf("there's no active key %q", id)
 			} else if err != nil {
 				return err
@@ -217,14 +216,9 @@ func keyArg(e env, arg string) (string, error) {
 }
 
 // channelArg reads add-key's optional third argument, a comma-separated list of channels.
-func channelArg(args []string) []string {
-	var channels []string
+func channelArg(args []string) string {
 	if len(args) == 3 {
-		for _, c := range strings.Split(args[2], ",") {
-			if c = strings.TrimSpace(c); c != "" {
-				channels = append(channels, c)
-			}
-		}
+		return args[2]
 	}
-	return channels
+	return ""
 }

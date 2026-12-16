@@ -11,6 +11,7 @@ All notable changes to esp-manager-server are recorded here. The format follows 
 ### Changed
 
 - Internal: the rules for Public Keys live in one place, which the admin pages and the commands share (#21).
+- Internal: product and group API keys are one module; creating and revoking a key and its audit entry are one transaction, and a database failure while creating a key is answered as a server error instead of a refused form (#22).
 
 ## [0.5.0] - 2026-12-16
 
