@@ -31,7 +31,7 @@ You need a host name that points at a machine with Docker, reachable from the in
      -v "$PWD/admin-password:/run/secrets/admin-password:ro" \
      -e PUBLIC_URL=https://updates.example.com -e TLS_MODE=acme \
      -e ADMIN_USER=admin -e ADMIN_PASSWORD_FILE=/run/secrets/admin-password \
-     ghcr.io/richarddeweerd/esp-manager-server:0.4
+     ghcr.io/richarddeweerd/esp-manager-server:0.5
    ```
 
    The first HTTPS request gets the certificate, which takes a few seconds.
@@ -237,7 +237,7 @@ writes the database and every image and factory image it uses to one `.tar.gz`, 
 To restore, start from an empty volume and run `restore` before the server starts on it:
 
 ```bash
-docker run --rm -i -v esp-manager-data-new:/data ghcr.io/richarddeweerd/esp-manager-server:0.4 \
+docker run --rm -i -v esp-manager-data-new:/data ghcr.io/richarddeweerd/esp-manager-server:0.5 \
   restore - < backup-2026-01-31.tar.gz
 ```
 
