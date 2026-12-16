@@ -107,7 +107,7 @@ func TestServeStartsOnAnEmptyVolume(t *testing.T) {
 		t.Fatal("serve didn't stop")
 	}
 	out := stdout.String()
-	for _, want := range []string{`"msg":"starting"`, `"schema_version":5`, `"local_login":true`,
+	for _, want := range []string{`"msg":"starting"`, `"schema_version":6`, `"local_login":true`,
 		`"oidc_login":false`, `"msg":"stopped"`} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the log lacks %s:\n%s", want, out)
@@ -291,10 +291,22 @@ func TestManagementCommands(t *testing.T) {
 		t.Errorf("leaving the group: %d %q", code, out)
 	}
 
+	// A group API key, revoked like any other.
+	if code, _, errOut := cmd("", "add-group-key", "nothing", "ci"); code != exitFailed || !strings.Contains(errOut, `no group "nothing"`) {
+		t.Errorf("add-group-key for an unknown group: %d %q", code, errOut)
+	}
+	code, out, errOut = cmd("", "add-group-key", "Thermostats", "ci", "beta")
+	if code != exitOK || !strings.HasPrefix(out, "espms_") {
+		t.Fatalf("add-group-key: %d %q %q", code, out, errOut)
+	}
+	if code, out, errOut := cmd("", "revoke-key", strings.TrimSpace(out)); code != exitOK || !strings.Contains(out, "revoked") {
+		t.Errorf("revoking a group key: %d %q %q", code, out, errOut)
+	}
+
 	var actions int
 	db.QueryRow(`SELECT count(*) FROM audit_log WHERE actor = 'command line'`).Scan(&actions)
-	if actions != 15 {
-		t.Errorf("%d audit entries, want 15 (product, key, token, revoke, group, set-group twice, product, group key three times, set-group twice, product key twice)", actions)
+	if actions != 17 {
+		t.Errorf("%d audit entries, want 17 (product, key, token, revoke, group, set-group twice, product, group key three times, set-group twice, product key twice, group API key, revoke)", actions)
 	}
 }
 

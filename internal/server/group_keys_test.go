@@ -153,3 +153,84 @@ func TestChangingAPublicKeyAsksFirst(t *testing.T) {
 		t.Errorf("%d set-public-key entries, want 3", n)
 	}
 }
+
+// A group key uploads to the products in its group at the time of the upload, on its channels.
+func TestGroupAPIKeyUploads(t *testing.T) {
+	f := newUploadFixture(t)
+	ctx := context.Background()
+	lamps, _ := store.CreateGroup(ctx, f.s.db, "Lamps", "", "test")
+	store.SetGroupKey(ctx, f.s.db, lamps.ID, publicPEM(t, f.signer), "test")
+	lamp, _ := store.CreateProduct(ctx, f.s.db, "lamp-r1", "")
+	store.SetProductGroup(ctx, f.s.db, lamp, lamps.ID, "test")
+	key, _, err := store.CreateGroupAPIKey(ctx, f.s.db, lamps, "ci", []string{"beta"}, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := newRelease("1.0.0", "lamp image")
+	upload := func(product, channel string) *httptest.ResponseRecorder {
+		return f.post(product, key, part{"channel", channel},
+			part{"manifest", string(r.signed(t, f.signer, channel))}, part{"image", "lamp image"})
+	}
+	if rec := upload("lamp-r1", "beta"); rec.Code != http.StatusCreated {
+		t.Fatalf("to a product in the group: %d %s", rec.Code, rec.Body)
+	}
+	f.expect(upload("lamp-r1", "stable"), http.StatusForbidden, "forbidden")
+	for _, product := range []string{"thermostat", "nothing"} {
+		body := f.expect(upload(product, "beta"), http.StatusForbidden, "forbidden")
+		if msg, _ := body["message"].(string); !strings.Contains(msg, "group Lamps") {
+			t.Errorf("%s: message %q", product, msg)
+		}
+	}
+	// thermostat joins the group: the key covers it now.
+	store.SetProductGroup(ctx, f.s.db, f.product, lamps.ID, "test")
+	if rec := upload("thermostat", "beta"); rec.Code != http.StatusCreated {
+		t.Fatalf("to a product added later: %d %s", rec.Code, rec.Body)
+	}
+	// lamp-r1 leaves: it isn't covered any more.
+	store.SetProductGroup(ctx, f.s.db, lamp, 0, "test")
+	f.expect(upload("lamp-r1", "beta"), http.StatusForbidden, "forbidden")
+}
+
+func TestGroupAPIKeyPages(t *testing.T) {
+	f, b := newAdminFixture(t)
+	b.login()
+	ctx := context.Background()
+	b.post("/admin/groups", url.Values{"name": {"Lamps"}})
+	g, _ := store.GroupByName(ctx, f.s.db, "Lamps")
+	gid := strconv.FormatInt(g.ID, 10)
+	b.post("/admin/products", url.Values{"name": {"lamp-r1"}, "group": {gid}})
+
+	expectPage(t, b.post("/admin/groups/"+gid+"/keys", url.Values{"name": {""}}), http.StatusBadRequest, "name must be")
+	expectPage(t, b.post("/admin/groups/999/keys", url.Values{"name": {"ci"}}), http.StatusNotFound)
+	page := b.post("/admin/groups/"+gid+"/keys", url.Values{"name": {"GitLab CI"}, "channels": {"beta, stable"}})
+	expectPage(t, page, 200, "espms_", "the products in group Lamps", "beta, stable")
+	keys, _ := store.GroupAPIKeys(ctx, f.s.db, g.ID)
+	if len(keys) != 1 {
+		t.Fatalf("%d group keys", len(keys))
+	}
+	id := keys[0].ID
+	expectPage(t, b.get("/admin/products"), 200, "GitLab CI", id, `/admin/groups/`+gid+`/keys/`+id+`/revoke`)
+	expectPage(t, b.get("/admin/products/lamp-r1?tab=access"), 200, "Keys of the group Lamps upload to lamp-r1 too", id)
+	if strings.Contains(b.get("/admin/products/thermostat?tab=access").Body.String(), id) {
+		t.Error("a product outside the group lists the group's key")
+	}
+
+	// A product's key can't be revoked through a group, nor a group's key through another group.
+	b.get("/admin/products/thermostat?tab=access")
+	b.post("/admin/products/thermostat/keys", url.Values{"name": {"own"}})
+	own, _ := store.APIKeys(ctx, f.s.db, f.product.ID)
+	expectPage(t, b.post("/admin/groups/"+gid+"/keys/"+own[0].ID+"/revoke", nil), http.StatusNotFound)
+	b.post("/admin/groups", url.Values{"name": {"Heaters"}})
+	h, _ := store.GroupByName(ctx, f.s.db, "Heaters")
+	expectPage(t, b.post("/admin/groups/"+strconv.FormatInt(h.ID, 10)+"/keys/"+id+"/revoke", nil), http.StatusNotFound)
+
+	expectRedirect(t, b.post("/admin/groups/"+gid+"/keys/"+id+"/revoke", nil), "/admin/products")
+	expectPage(t, b.get("/admin/products"), 200, "Revoked the key "+id, "revoked")
+	expectRedirect(t, b.post("/admin/groups/"+gid+"/keys/"+id+"/revoke", nil), "/admin/products")
+	if strings.Contains(b.get("/admin/products/lamp-r1?tab=access").Body.String(), "Keys of the group") {
+		t.Error("a revoked group key is still listed on the product")
+	}
+	if auditCount(t, f.s, "create-key", localActor) != 2 || auditCount(t, f.s, "revoke-key", localActor) != 1 {
+		t.Error("audit entries")
+	}
+}

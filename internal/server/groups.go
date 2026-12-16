@@ -26,6 +26,8 @@ type groupSection struct {
 	Products []store.ProductSummary
 	// Fetches is the Manifest fetches of the group's products in the last 30 days.
 	Fetches int64
+	// Keys are the group's API keys, revoked ones included.
+	Keys []store.APIKeyInfo
 }
 
 // sections puts products under their groups, by name, with the ungrouped ones last. Empty groups
