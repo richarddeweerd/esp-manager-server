@@ -4,9 +4,13 @@ All notable changes to esp-manager-server are recorded here. The format follows 
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-16
+
+Public Keys and API keys for a whole group of products. The database moves to schema version 6 at start-up, so take a `backup` before upgrading; 0.4.x refuses it afterwards. Settings don't change, and existing products keep their own Public Keys and API keys.
+
 ### Added
 
-- A group can hold a Public Key for its products (#17). A product's own Public Key is now optional: its uploads are checked against its own key, else its group's, and a product with neither refuses uploads (`409 no-public-key`). Set a group's key under *Edit group* on the product list or with `set-group-key <group> <public-key.pem>`; `add-product` takes the key as optional. The product's *Settings* tab shows the key in effect and where it comes from. A product that uses its group's key keeps that key as its own when it leaves the group, so its devices still accept its releases. Back up before upgrading: the database schema changes.
+- A group can hold a Public Key for its products (#17). A product's own Public Key is now optional: its uploads are checked against its own key, else its group's, and a product with neither refuses uploads (`409 no-public-key`). Set a group's key under *Edit group* on the product list or with `set-group-key <group> <public-key.pem>`; `add-product` takes the key as optional. The product's *Settings* tab shows the key in effect and where it comes from. A product that uses its group's key keeps that key as its own when it leaves the group, so its devices still accept its releases.
 - Public Keys can be changed and removed (#18), a group's and a product's own, on the product list and the product's *Settings* tab or with `set-group-key <group> <public-key.pem|none>` and the new `set-public-key <product> <public-key.pem|none>`. When the change replaces or removes a key in use, the admin interface first shows which products it applies to and warns that devices only accept releases signed for the key they were built with. Releases already published stay. A product with its own key can go back to its group's.
 - API keys for a whole group (#19): created and revoked under *Edit group* on the product list, or with `add-group-key <group> <name> [channel,…]` (and `revoke-key` as before). A group key uploads to every product in the group at the time of the upload, those added later included, on its channels; a product that leaves the group is no longer covered. A product's *Access* tab lists the group keys that upload to it. Database schema version 6.
 
@@ -96,7 +100,8 @@ The first release: an Update Server for EspManager 0.7.0 and later.
 - `SQLITE_JOURNAL_MODE=delete` for volumes on NFS.
 - A Docker image, `ghcr.io/richarddeweerd/esp-manager-server`, for linux/amd64, running as a non-root user with its data in `/data`.
 
-[Unreleased]: https://github.com/richarddeweerd/esp-manager-server/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/richarddeweerd/esp-manager-server/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/richarddeweerd/esp-manager-server/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/richarddeweerd/esp-manager-server/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/richarddeweerd/esp-manager-server/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/richarddeweerd/esp-manager-server/compare/v0.3.0...v0.3.1
