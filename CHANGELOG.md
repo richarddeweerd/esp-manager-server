@@ -10,6 +10,10 @@ All notable changes to esp-manager-server are recorded here. The format follows 
 - Public Keys can be changed and removed (#18), a group's and a product's own, on the product list and the product's *Settings* tab or with `set-group-key <group> <public-key.pem|none>` and the new `set-public-key <product> <public-key.pem|none>`. When the change replaces or removes a key in use, the admin interface first shows which products it applies to and warns that devices only accept releases signed for the key they were built with. Releases already published stay. A product with its own key can go back to its group's.
 - API keys for a whole group (#19): created and revoked under *Edit group* on the product list, or with `add-group-key <group> <name> [channel,…]` (and `revoke-key` as before). A group key uploads to every product in the group at the time of the upload, those added later included, on its channels; a product that leaves the group is no longer covered. A product's *Access* tab lists the group keys that upload to it. Database schema version 6.
 
+### Changed
+
+- The README describes group Public Keys and group API keys, and the CI examples (`examples/gitlab-ci.yml`, `examples/github-workflow.yml`) publish two hardware revisions of one device with one group key (#20).
+
 ## [0.4.1] - 2026-12-15
 
 ### Fixed

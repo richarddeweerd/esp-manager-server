@@ -8,7 +8,8 @@ EspManager devices check an Update Server for a signed Manifest (`<server><chann
 - **HTTPS** with a Let's Encrypt certificate it gets and renews itself, or plain HTTP behind a reverse proxy that does TLS.
 - **Several products and channels** on one server, such as `thermostat/stable` and `thermostat/beta`.
 - **An admin interface** to upload firmware, see each channel's history, make an earlier release current again and delete old ones. Log in through OpenID Connect (Authelia, Keycloak, …), with a local account for when that's down.
-- **Uploads from CI** with API keys, each limited to one product and optionally some of its channels.
+- **Groups of products**, such as the hardware revisions of one device, which can share a Public Key and API keys.
+- **Uploads from CI** with API keys, each limited to one product or one group, and optionally some channels.
 - **Checks before publishing**: an upload is refused unless its image matches the Manifest and the Manifest's signature verifies with the product's Public Key for the channel it goes on. A Manifest signed for another channel, with another key, or for another image never reaches a device.
 - **Counts** of Manifest fetches per channel and downloads per image, per day, without storing anything about devices, and an **audit log** of who changed what.
 
@@ -142,13 +143,17 @@ A session lasts 12 hours without a request, and 24 hours at most: group membersh
 
 ## Publishing firmware
 
-Each **product** has its own Public Key, its devices' address (`<PUBLIC_URL>/<product>/`), its channels, an optional device token and its API keys. A product's name is 1–32 lower-case letters, digits and hyphens, other than the server's own paths (`admin`, `api` and the like).
+Each **product** has its devices' address (`<PUBLIC_URL>/<product>/`), its channels, a Public Key (its own or its group's), an optional device token and its API keys. A product's name is 1–32 lower-case letters, digits and hyphens, other than the server's own paths (`admin`, `api` and the like).
 
-**Groups** keep the product list readable: each product is in one group or none, and the list shows each group with its products, their Manifest fetches over 30 days, and a total. A common layout is a group per device family with a product per hardware revision (`thermostat-r1`, `thermostat-r2`), since each revision is built and signed separately. Create, rename and delete groups on the product list (only an empty group can be deleted), and pick a product's group on its page, or with `add-group` and `set-group` on the command line. Groups only organise the list: they don't change device addresses, device tokens, API keys or who may do what.
+**Groups** keep the product list readable: each product is in one group or none, and the list shows each group with its products, their Manifest fetches over 30 days, and a total. A common layout is a group per device family with a product per hardware revision (`thermostat-r1`, `thermostat-r2`), since each revision is built separately. Create, rename and delete groups on the product list (only an empty group can be deleted), and pick a product's group on its page, or with `add-group` and `set-group` on the command line. A group can also hold a Public Key and API keys for its products, below. Groups don't change device addresses or device tokens, and every admin may manage every group.
+
+**Public Keys**: uploads to a product are checked against its own Public Key, or, when it has none, its group's. Give a group a key under *Edit group* on the product list (or `set-group-key <group> <public-key.pem>`), and its products without their own use it, those added later too; a product may still have its own (`set-public-key <product> <public-key.pem>`), which wins. A product with neither refuses uploads. Its *Settings* tab shows the key in effect, its fingerprint, and where it comes from.
+
+Devices accept only releases signed with the Signing Key that belongs to the Public Key their firmware was built with, so changing a key in use is rarely what you want: devices already out there refuse releases signed with the new key until they run firmware built with it. The admin interface therefore asks first, listing the products a change applies to; releases already published stay. `none` instead of a file removes a key on the command line. A product that uses its group's key keeps it as its own when it leaves the group or moves to another one, so its devices keep accepting its releases.
 
 A **release** is an image and its Manifest on one channel. Upload them on the product's page or [from CI](#uploads-from-ci). The server checks, before anything is published:
 
-- the Manifest reads the way an EspManager device reads it, and its `manifestSignature` verifies with the product's Public Key **for the channel it's uploaded to**;
+- the Manifest reads the way an EspManager device reads it, and its `manifestSignature` verifies with the product's Public Key (its own or its group's) **for the channel it's uploaded to**;
 - the image's size and SHA-256 are those in the Manifest, and it's no larger than `MAX_IMAGE_SIZE`;
 - the version is new on that channel and newer than the channel's current release, unless the Manifest is a signed downgrade (`sign-firmware.py sign --downgrade-from`).
 
@@ -168,7 +173,11 @@ The product page shows, per UTC day, how often each channel's Manifest was fetch
 
 ## Uploads from CI
 
-Make an API key on the product's page. It's shown once, works only for that product, and can be limited to some channels, so a CI job can publish to `beta` while `stable` stays a decision for a person. Then:
+Make an API key on the product's *Access* tab. It's shown once, works only for that product, and can be limited to some channels, so a CI job can publish to `beta` while `stable` stays a decision for a person.
+
+A **group key**, made under *Edit group* on the product list (or with `add-group-key <group> <name> [channel,…]`), works the same way for every product in the group at the time of the upload: one CI variable for all the revisions of a device, including ones added later. A product taken out of the group is no longer covered. Each product's *Access* tab lists the group keys that upload to it. `revoke-key <id>` revokes either kind.
+
+Then:
 
 ```bash
 python3 sign-firmware.py sign --key signing-key.pem --version 1.2.0 --channel beta firmware.bin
@@ -184,17 +193,18 @@ The answer is JSON: `201` with the release, `200` with `"unchanged": true` when 
 | Code | Status | |
 |---|---|---|
 | `unauthorized` | 401 | No API key, or not a valid one. |
-| `forbidden` | 403 | The key is for another product, or not for this channel. |
+| `forbidden` | 403 | The key is for another product (or a group the product isn't in), or not for this channel. |
 | `form-invalid`, `channel-invalid` | 400 | The form is missing a field, or the channel name isn't 1–32 of `A-Z a-z 0-9 _ -`. |
 | `manifest-invalid` | 400 | The Manifest isn't one a device would read. |
 | `unsigned`, `signature-invalid` | 400 | No `manifestSignature`, or it doesn't verify for this channel with the product's key. |
 | `image-missing`, `image-mismatch` | 400 | No image, and the server doesn't have one with that SHA-256; or the image isn't the Manifest's. |
 | `factory-invalid`, `factory-mismatch` | 400 | The factory image isn't laid out for an empty device; or its app isn't the Manifest's image. |
 | `too-large` | 413 | The image is larger than `MAX_IMAGE_SIZE`, or the factory image more than 1 MiB larger than that. |
+| `no-public-key` | 409 | The product has no Public Key of its own and its group has none either. |
 | `version-exists`, `older-than-current` | 409 | The channel has this version, or a newer one current. |
 | `downgrade-not-from-current` | 409 | A downgrade whose `downgradeFrom` doesn't name the channel's current version: devices running it would ignore it. |
 
-[`examples/gitlab-ci.yml`](examples/gitlab-ci.yml) and [`examples/github-workflow.yml`](examples/github-workflow.yml) sign and upload every tagged build to `beta`, with its factory image.
+[`examples/gitlab-ci.yml`](examples/gitlab-ci.yml) and [`examples/github-workflow.yml`](examples/github-workflow.yml) sign and upload every tagged build to `beta`, with its factory image, for two hardware revisions of one device, with one group key and the Signing Key that belongs to the group's Public Key.
 
 ## Devices
 

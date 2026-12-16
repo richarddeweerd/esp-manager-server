@@ -1,9 +1,14 @@
-# Publish each tagged build to the beta channel of an esp-manager-server.
+# Publish each tagged build to the beta channel of an esp-manager-server, for two hardware
+# revisions of one device: products thermostat-r1 and thermostat-r2 in one group, built from the
+# PlatformIO environments esp32dev and esp32-s3-devkitc-1.
 # Copy to .github/workflows/publish.yml.
 #
 # Repository secrets (Settings → Secrets and variables → Actions):
-#   SIGNING_KEY   the contents of the Signing Key from sign-firmware.py new-key
-#   UPDATES_KEY   an API key for this product, made on its page in the admin interface
+#   SIGNING_KEY   the contents of the Signing Key from sign-firmware.py new-key; its Public Key
+#                 is the group's
+#   UPDATES_KEY   an API key for the group, made under Edit group on the product list; it
+#                 uploads to every product in the group. (For a single product, use a key made
+#                 on that product's Access tab, and drop the matrix.)
 name: Publish firmware
 
 on:
@@ -12,34 +17,41 @@ on:
 
 env:
   UPDATE_SERVER: https://updates.example.com
-  PRODUCT: thermostat
   ESPMANAGER_VERSION: v0.7.0   # the EspManager release whose sign-firmware.py to use
 
 jobs:
   publish-beta:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - product: thermostat-r1
+            env: esp32dev
+          - product: thermostat-r2
+            env: esp32-s3-devkitc-1
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - run: pip install platformio && pio run -e esp32dev
+      - run: pip install platformio && pio run -e ${{ matrix.env }}
       - name: Sign and upload
         env:
           SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
           UPDATES_KEY: ${{ secrets.UPDATES_KEY }}
+          PRODUCT: ${{ matrix.product }}
+          BUILD: .pio/build/${{ matrix.env }}
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
-          IMAGE=.pio/build/esp32dev/firmware.bin
           curl -fsSL -o sign-firmware.py \
             "https://raw.githubusercontent.com/richarddeweerd/esp-manager/${ESPMANAGER_VERSION}/scripts/sign-firmware.py"
           umask 077
           printf '%s\n' "$SIGNING_KEY" > signing-key.pem
           python3 sign-firmware.py sign --key signing-key.pem --version "$VERSION" --channel beta \
-            --notes "Built from ${GITHUB_SHA::8}" --out beta.json "$IMAGE"
+            --notes "Built from ${GITHUB_SHA::8}" --out beta.json "$BUILD/firmware.bin"
           rm signing-key.pem
           # The factory image lets the admin interface install the release on new devices.
           curl --fail-with-body -H "Authorization: Bearer ${UPDATES_KEY}" \
-            -F channel=beta -F manifest=@beta.json -F image=@"$IMAGE" \
-            -F factory=@.pio/build/esp32dev/firmware.factory.bin \
+            -F channel=beta -F manifest=@beta.json -F image=@"$BUILD/firmware.bin" \
+            -F factory=@"$BUILD/firmware.factory.bin" \
             "${UPDATE_SERVER}/api/v1/products/${PRODUCT}/releases"
