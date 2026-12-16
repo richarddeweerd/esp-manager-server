@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/richarddeweerd/esp-manager-server/internal/manifest"
+	"github.com/richarddeweerd/esp-manager-server/internal/publish"
 	"github.com/richarddeweerd/esp-manager-server/internal/store"
 )
 
@@ -374,9 +375,9 @@ func (s *Server) adminUpload(w http.ResponseWriter, r *http.Request) {
 			"The form was refused: it didn't come from this site's own page. Reload the page and try again.")
 		return
 	}
-	var res *uploaded
+	var res *publish.Result
 	if err == nil {
-		res, err = s.publishUpload(r, p, f, sess.User.Actor())
+		res, err = s.publisher().Publish(r.Context(), f.upload(p, sess.User.Actor()))
 	}
 	channel := ""
 	if f != nil {
@@ -386,18 +387,16 @@ func (s *Server) adminUpload(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.As(err, &ae):
 		s.log.Info("upload refused", "product", p.Name, "error", ae.Code, "message", ae.Message, "by", sess.User.Actor())
-		s.showProduct(w, r, p, ae.status, "The upload was refused ("+ae.Code+"): "+ae.Message, channel, "upload")
+		s.showProduct(w, r, p, ae.Status, "The upload was refused ("+ae.Code+"): "+ae.Message, channel, "upload")
 	case err != nil:
 		s.pageError(w, r, sess, err)
 	case res.Unchanged && res.Factory != nil:
-		s.log.Info("factory image added", "product", p.Name, "channel", res.Channel, "version", res.Version,
-			"chip", res.Factory.Chip, "by", sess.User.Actor())
+		s.logPublished(r.Context(), res, sess.User.Actor())
 		redirect(w, r, "/admin/products/"+p.Name, fmt.Sprintf("Added the factory image to %s on %s.", res.Version, res.Channel))
 	case res.Unchanged:
 		redirect(w, r, "/admin/products/"+p.Name, res.Channel+" serves this Manifest already; nothing changed.")
 	default:
-		s.log.Info("release published", "product", p.Name, "channel", res.Channel, "version", res.Version,
-			"previous", res.Previous, "downgrade", res.Downgrade, "by", sess.User.Actor())
+		s.logPublished(r.Context(), res, sess.User.Actor())
 		redirect(w, r, "/admin/products/"+p.Name, fmt.Sprintf("%s serves %s now.", res.Channel, res.Version))
 	}
 }

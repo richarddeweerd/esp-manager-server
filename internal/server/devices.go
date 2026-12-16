@@ -1,8 +1,6 @@
 package server
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -12,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/richarddeweerd/esp-manager-server/internal/publish"
 	"github.com/richarddeweerd/esp-manager-server/internal/store"
 )
 
@@ -79,7 +78,7 @@ func (s *Server) manifest(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	body, err := ServedManifest(current.Manifest, current.SHA256)
+	body, err := publish.ServedManifest(current.Manifest, current.SHA256)
 	if err != nil {
 		s.internalError(w, r, fmt.Errorf("product %s, channel %s, version %s: %w", p.Name, channel,
 			current.Version, err))
@@ -94,25 +93,6 @@ func (s *Server) manifest(w http.ResponseWriter, r *http.Request) {
 		w.Write(body)
 		s.counts.Add(p.ID, store.CountManifest, channel)
 	}
-}
-
-// ServedManifest returns a stored Manifest as devices get it: the same, except that url names the
-// content-addressed image, images/<sha256>.bin, relative to the Manifest. url isn't part of the
-// Signed Statement, so this doesn't touch the signature.
-func ServedManifest(stored, sha string) ([]byte, error) {
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(stored), &fields); err != nil {
-		return nil, fmt.Errorf("stored Manifest: %w", err)
-	}
-	url, _ := json.Marshal("images/" + sha + ".bin")
-	fields["url"] = url
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false) // keep notes as written: < and > stay < and >
-	if err := enc.Encode(fields); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
 }
 
 func (s *Server) image(w http.ResponseWriter, r *http.Request) {
