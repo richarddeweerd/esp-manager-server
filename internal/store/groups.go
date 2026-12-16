@@ -204,115 +204,48 @@ func GroupByName(ctx context.Context, db *sql.DB, name string) (*Group, error) {
 	return g, err
 }
 
-// SetProductGroup puts a product in the group with id groupID, or in none for 0.
-func SetProductGroup(ctx context.Context, db *sql.DB, product *Product, groupID int64, actor string) error {
+// SetProductGroup puts a product in the group with id groupID, or in none for 0. A product that
+// relied on its old group's Public Key keeps it as its own, so nothing changes for the devices
+// built with it; keptKey reports that.
+func SetProductGroup(ctx context.Context, db *sql.DB, product *Product, groupID int64, actor string) (keptKey bool, err error) {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer tx.Rollback()
 	var value any
 	group := ""
 	if groupID != 0 {
 		if err := tx.QueryRowContext(ctx, `SELECT name FROM product_groups WHERE id = ?`, groupID).Scan(&group); errors.Is(err, sql.ErrNoRows) {
-			return ErrNotFound
+			return false, ErrNotFound
 		} else if err != nil {
-			return err
+			return false, err
 		}
 		value = groupID
 	}
-	// A product that relies on its group's key keeps it when it leaves, so nothing changes for
-	// the devices built with it.
 	ownKey := product.PublicKeyPEM
 	detail := map[string]any{"group": group}
-	if ownKey == "" && product.GroupID != 0 && product.GroupID != groupID {
-		var groupKey string
-		err := tx.QueryRowContext(ctx, `SELECT public_key_pem FROM product_groups WHERE id = ?`, product.GroupID).Scan(&groupKey)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
-		if groupKey != "" {
-			ownKey = groupKey
-			detail["keptKey"] = KeyFingerprint(groupKey)
-		}
+	kept, err := keptGroupKey(ctx, tx, product, groupID)
+	if err != nil {
+		return false, err
+	}
+	if kept != "" {
+		ownKey = kept
+		detail["keptKey"] = KeyFingerprint(kept)
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE products SET group_id = ?, public_key_pem = ? WHERE id = ?`,
 		value, ownKey, product.ID); err != nil {
-		return err
+		return false, err
 	}
 	if err := audit(ctx, tx, actor, "set-group", product.Name, detail); err != nil {
-		return err
+		return false, err
 	}
 	if err := tx.Commit(); err != nil {
-		return err
+		return false, err
 	}
 	product.GroupID = groupID
 	product.PublicKeyPEM = ownKey
-	return nil
-}
-
-// SetGroupKey sets, changes or (with "") clears a group's Public Key. Products in the group
-// without their own key use it from then on; releases already published stay. The admin
-// interface asks for a confirmation first when this changes a key in use (GroupKeyUsers).
-func SetGroupKey(ctx context.Context, db *sql.DB, id int64, publicKeyPEM, actor string) error {
-	publicKeyPEM, err := CleanPublicKey(publicKeyPEM)
-	if err != nil {
-		return err
-	}
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	var name, old string
-	err = tx.QueryRowContext(ctx, `SELECT name, public_key_pem FROM product_groups WHERE id = ?`, id).Scan(&name, &old)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrNotFound
-	}
-	if err != nil {
-		return err
-	}
-	if old == publicKeyPEM {
-		return nil
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE product_groups SET public_key_pem = ? WHERE id = ?`, publicKeyPEM, id); err != nil {
-		return err
-	}
-	if err := audit(ctx, tx, actor, "set-group-key", "", keyChangeDetail(map[string]any{"group": name}, old, publicKeyPEM)); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-
-// keyChangeDetail adds the fingerprints of a key change to an audit entry's details.
-func keyChangeDetail(detail map[string]any, old, new string) map[string]any {
-	detail["key"] = "none"
-	if new != "" {
-		detail["key"] = KeyFingerprint(new)
-	}
-	if old != "" {
-		detail["was"] = KeyFingerprint(old)
-	}
-	return detail
-}
-
-// GroupKeyUsers returns, by name, the products in a group that have no Public Key of their own:
-// the ones a change of the group's key applies to.
-func GroupKeyUsers(ctx context.Context, db *sql.DB, groupID int64) ([]string, error) {
-	rows, err := db.QueryContext(ctx, `SELECT name FROM products WHERE group_id = ? AND public_key_pem = '' ORDER BY name`, groupID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			return nil, err
-		}
-		out = append(out, name)
-	}
-	return out, rows.Err()
+	return kept != "", nil
 }
 
 // GroupByID returns a group, or ErrNotFound.

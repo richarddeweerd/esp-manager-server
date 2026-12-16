@@ -54,7 +54,7 @@ func TestGroupPublicKeys(t *testing.T) {
 
 	lamps, _ := CreateGroup(ctx, db, "Lamps", "", "Ann")
 	heaters, _ := CreateGroup(ctx, db, "Heaters", "", "Ann")
-	if err := SetProductGroup(ctx, db, bare, lamps.ID, "Ann"); err != nil || bare.PublicKeyPEM != "" {
+	if _, err := SetProductGroup(ctx, db, bare, lamps.ID, "Ann"); err != nil || bare.PublicKeyPEM != "" {
 		t.Fatalf("into a group without a key: %v", err)
 	}
 	if k := effect(bare); k.PEM != "" {
@@ -62,13 +62,13 @@ func TestGroupPublicKeys(t *testing.T) {
 	}
 
 	groupKey := newPublicKey(t)
-	if err := SetGroupKey(ctx, db, lamps.ID, "nonsense", "Ann"); !errors.As(err, &bad) {
+	if _, err := ChangeGroupKey(ctx, db, lamps.ID, "nonsense", true, "Ann"); !errors.As(err, &bad) {
 		t.Errorf("a broken group key: %v", err)
 	}
-	if err := SetGroupKey(ctx, db, 999, groupKey, "Ann"); !errors.Is(err, ErrNotFound) {
+	if _, err := ChangeGroupKey(ctx, db, 999, groupKey, true, "Ann"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("an unknown group: %v", err)
 	}
-	if err := SetGroupKey(ctx, db, lamps.ID, groupKey, "Ann"); err != nil {
+	if _, err := ChangeGroupKey(ctx, db, lamps.ID, groupKey, true, "Ann"); err != nil {
 		t.Fatal(err)
 	}
 	if g, _ := GroupByName(ctx, db, "lamps"); g.PublicKeyPEM != strings.TrimSpace(groupKey)+"\n" {
@@ -78,7 +78,7 @@ func TestGroupPublicKeys(t *testing.T) {
 		t.Errorf("the group's key: %+v", k)
 	}
 	// A product's own key wins.
-	if err := SetProductGroup(ctx, db, own, lamps.ID, "Ann"); err != nil {
+	if _, err := SetProductGroup(ctx, db, own, lamps.ID, "Ann"); err != nil {
 		t.Fatal(err)
 	}
 	if k := effect(own); k.Group != "" || k.PEM != own.PublicKeyPEM {
@@ -87,14 +87,14 @@ func TestGroupPublicKeys(t *testing.T) {
 
 	// Leaving the group keeps the group's key as the product's own, so its devices still accept
 	// its releases; a product with its own key is unchanged.
-	if err := SetProductGroup(ctx, db, bare, heaters.ID, "Ann"); err != nil {
+	if _, err := SetProductGroup(ctx, db, bare, heaters.ID, "Ann"); err != nil {
 		t.Fatal(err)
 	}
 	if k := effect(bare); k.Group != "" || k.PEM != strings.TrimSpace(groupKey)+"\n" {
 		t.Errorf("after moving: %+v", k)
 	}
 	ownBefore := own.PublicKeyPEM
-	if err := SetProductGroup(ctx, db, own, 0, "Ann"); err != nil || own.PublicKeyPEM != ownBefore {
+	if _, err := SetProductGroup(ctx, db, own, 0, "Ann"); err != nil || own.PublicKeyPEM != ownBefore {
 		t.Errorf("own key after leaving: %v", err)
 	}
 	entries, _, err := AuditLog(ctx, db, "lamp-r1", 0, 50)
@@ -121,20 +121,45 @@ func TestChangingPublicKeys(t *testing.T) {
 	db := testDB(t)
 	lamps, _ := CreateGroup(ctx, db, "Lamps", "", "Ann")
 	first, second := newPublicKey(t), newPublicKey(t)
-	if err := SetGroupKey(ctx, db, lamps.ID, first, "Ann"); err != nil {
+	if _, err := ChangeGroupKey(ctx, db, lamps.ID, first, true, "Ann"); err != nil {
 		t.Fatal(err)
 	}
 	r1, _ := CreateProduct(ctx, db, "lamp-r1", "")
 	r2, _ := CreateProduct(ctx, db, "lamp-r2", "")
 	own := testProduct(t, db, "lamp-own")
 	for _, p := range []*Product{r1, r2, own} {
-		if err := SetProductGroup(ctx, db, p, lamps.ID, "Ann"); err != nil {
+		if _, err := SetProductGroup(ctx, db, p, lamps.ID, "Ann"); err != nil {
 			t.Fatal(err)
 		}
 	}
-	users, err := GroupKeyUsers(ctx, db, lamps.ID)
-	if err != nil || strings.Join(users, ",") != "lamp-r1,lamp-r2" {
-		t.Errorf("GroupKeyUsers: %v %v", users, err)
+	// Unconfirmed, a change of a key in use only says what it would do.
+	c, err := ChangeGroupKey(ctx, db, lamps.ID, second, false, "Ann")
+	if err != nil || c.Applied || !c.NeedsConfirmation() || strings.Join(c.Products, ",") != "lamp-r1,lamp-r2" ||
+		c.Old.PEM != first || c.New.PEM != second || c.New.Group != "Lamps" {
+		t.Errorf("unconfirmed group key change: %+v %v", c, err)
+	}
+	if g, _ := GroupByID(ctx, db, lamps.ID); g.PublicKeyPEM != first {
+		t.Error("an unconfirmed change was applied")
+	}
+	if c, err := ChangeGroupKey(ctx, db, lamps.ID, first, false, "Ann"); err != nil || c.Applied || !c.Unchanged() || c.NeedsConfirmation() {
+		t.Errorf("the same key again: %+v %v", c, err)
+	}
+	if c, err := ChangeProductKey(ctx, db, r1, second, false, "Ann"); err != nil || c.Applied || !c.NeedsConfirmation() ||
+		strings.Join(c.Products, ",") != "lamp-r1" || c.Old.Group != "Lamps" || c.New.Group != "" {
+		t.Errorf("unconfirmed product key change: %+v %v", c, err)
+	}
+	// Giving a product the key it already uses from its group changes nothing for it.
+	if c, err := ChangeProductKey(ctx, db, r1, first, false, "Ann"); err != nil || !c.Applied || c.NeedsConfirmation() || len(c.Products) != 0 {
+		t.Errorf("own key equal to the group's: %+v %v", c, err)
+	}
+	ChangeProductKey(ctx, db, r1, "", true, "Ann")
+	// A group without a key: setting one needs no confirmation.
+	heaters, _ := CreateGroup(ctx, db, "Heaters", "", "Ann")
+	h1, _ := CreateProduct(ctx, db, "heater-r1", "")
+	SetProductGroup(ctx, db, h1, heaters.ID, "Ann")
+	if c, err := ChangeGroupKey(ctx, db, heaters.ID, first, false, "Ann"); err != nil || !c.Applied || c.NeedsConfirmation() ||
+		strings.Join(c.Products, ",") != "heater-r1" {
+		t.Errorf("a first group key: %+v %v", c, err)
 	}
 	effect := func(p *Product) string {
 		t.Helper()
@@ -146,28 +171,28 @@ func TestChangingPublicKeys(t *testing.T) {
 	}
 
 	// The group's key changes for the products without their own, and can be removed.
-	if err := SetGroupKey(ctx, db, lamps.ID, second, "Ann"); err != nil {
+	if _, err := ChangeGroupKey(ctx, db, lamps.ID, second, true, "Ann"); err != nil {
 		t.Fatal(err)
 	}
 	if effect(r1) != second || effect(own) != own.PublicKeyPEM {
 		t.Error("after changing the group's key")
 	}
-	if err := SetGroupKey(ctx, db, lamps.ID, "", "Ann"); err != nil || effect(r1) != "" {
+	if _, err := ChangeGroupKey(ctx, db, lamps.ID, "", true, "Ann"); err != nil || effect(r1) != "" {
 		t.Errorf("removing the group's key: %v", err)
 	}
 
 	// A product's own key: set, changed, cleared back to the group's.
-	SetGroupKey(ctx, db, lamps.ID, first, "Ann")
-	if err := SetProductKey(ctx, db, r2, "junk", "Ann"); err == nil {
+	ChangeGroupKey(ctx, db, lamps.ID, first, true, "Ann")
+	if _, err := ChangeProductKey(ctx, db, r2, "junk", true, "Ann"); err == nil {
 		t.Error("a broken key was stored")
 	}
-	if err := SetProductKey(ctx, db, r2, second, "Ann"); err != nil || effect(r2) != second {
+	if _, err := ChangeProductKey(ctx, db, r2, second, true, "Ann"); err != nil || effect(r2) != second {
 		t.Errorf("own key: %v", err)
 	}
 	if p, _ := ProductByName(ctx, db, "lamp-r2"); p.PublicKeyPEM != second {
 		t.Error("own key not stored")
 	}
-	if err := SetProductKey(ctx, db, r2, "", "Ann"); err != nil || effect(r2) != first {
+	if _, err := ChangeProductKey(ctx, db, r2, "", true, "Ann"); err != nil || effect(r2) != first {
 		t.Errorf("back to the group's key: %v", err)
 	}
 	entries, _, err := AuditLog(ctx, db, "lamp-r2", 0, 50)
@@ -190,8 +215,8 @@ func TestChangingPublicKeys(t *testing.T) {
 			groupChanges++
 		}
 	}
-	if groupChanges != 4 {
-		t.Errorf("%d set-group-key entries, want 4", groupChanges)
+	if groupChanges != 5 { // unconfirmed and unchanged ones leave none
+		t.Errorf("%d set-group-key entries, want 5", groupChanges)
 	}
 }
 
@@ -200,7 +225,7 @@ func TestGroupAPIKeys(t *testing.T) {
 	lamps, _ := CreateGroup(ctx, db, "Lamps", "", "Ann")
 	in := testProduct(t, db, "lamp-r1")
 	out := testProduct(t, db, "heater")
-	if err := SetProductGroup(ctx, db, in, lamps.ID, "Ann"); err != nil {
+	if _, err := SetProductGroup(ctx, db, in, lamps.ID, "Ann"); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := CreateGroupAPIKey(ctx, db, lamps, "ci", []string{"no spaces"}, "Ann"); err == nil {

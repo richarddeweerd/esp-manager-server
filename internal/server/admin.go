@@ -105,7 +105,7 @@ func (s *Server) createProduct(w http.ResponseWriter, r *http.Request) {
 	}
 	if err == nil && group != 0 {
 		// A group deleted meanwhile leaves the product in none.
-		if err = store.SetProductGroup(r.Context(), s.db, p, group, sess.User.Actor()); errors.Is(err, store.ErrNotFound) {
+		if _, err = store.SetProductGroup(r.Context(), s.db, p, group, sess.User.Actor()); errors.Is(err, store.ErrNotFound) {
 			err = nil
 		}
 	}

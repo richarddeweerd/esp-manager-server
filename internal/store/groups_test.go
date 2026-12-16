@@ -28,10 +28,10 @@ func TestGroups(t *testing.T) {
 	other, _ := CreateGroup(ctx, db, "Heaters", "", "Ann")
 
 	// One group per product; 0 is none.
-	if err := SetProductGroup(ctx, db, thermostat, g.ID, "Ann"); err != nil || thermostat.GroupID != g.ID {
+	if _, err := SetProductGroup(ctx, db, thermostat, g.ID, "Ann"); err != nil || thermostat.GroupID != g.ID {
 		t.Fatalf("SetProductGroup: %v", err)
 	}
-	if err := SetProductGroup(ctx, db, thermostat, 999, "Ann"); !errors.Is(err, ErrNotFound) {
+	if _, err := SetProductGroup(ctx, db, thermostat, 999, "Ann"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("an unknown group: %v", err)
 	}
 	if p, _ := ProductByName(ctx, db, "thermostat-r1"); p.GroupID != g.ID {

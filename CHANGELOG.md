@@ -4,6 +4,14 @@ All notable changes to esp-manager-server are recorded here. The format follows 
 
 ## [Unreleased]
 
+### Fixed
+
+- A product's *Settings* tab offered *Use the group's Public Key instead* whenever the product was in a group, also when the group had no Public Key; it now offers *Remove the Public Key* then (#21).
+
+### Changed
+
+- Internal: the rules for Public Keys live in one place, which the admin pages and the commands share (#21).
+
 ## [0.5.0] - 2026-12-16
 
 Public Keys and API keys for a whole group of products. The database moves to schema version 6 at start-up, so take a `backup` before upgrading; 0.4.x refuses it afterwards. Settings don't change, and existing products keep their own Public Keys and API keys.
