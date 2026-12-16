@@ -1,0 +1,17 @@
+{{define "title"}}Change a Public Key{{end}}
+{{define "content"}}
+{{$d := .Data}}
+<h1>Change the Public Key of {{$d.Subject}}</h1>
+<div class="panel">
+<p>Uploads to {{if eq (len $d.Products) 1}}this product{{else}}these {{len $d.Products}} products{{end}} are checked against <code>{{$d.Old}}</code> now{{if $d.New}}, and against <code>{{$d.New}}</code> after this change{{else}}. After this change they have no Public Key, and uploads to them are refused until they get one{{end}}:</p>
+<ul>{{range $d.Products}}<li><a href="/admin/products/{{.}}">{{.}}</a></li>{{end}}</ul>
+<p class="note">Devices only accept releases signed with the Signing Key that belongs to the Public Key they were built with. Devices that run firmware built with <code>{{$d.Old}}</code> will refuse releases signed with another key, until they run firmware built with the new one. Releases already published stay as they are.</p>
+<form method="post" action="{{$d.Action}}">
+  <input type="hidden" name="csrf" value="{{.Session.CSRF}}">
+  <input type="hidden" name="confirm" value="1">
+  {{if $d.Clear}}<input type="hidden" name="clear" value="1">{{else}}<input type="hidden" name="public_key" value="{{$d.PEM}}">{{end}}
+  <button class="btn danger">{{if $d.Clear}}Remove the key{{else}}Change the key{{end}}</button>
+  <a class="btn secondary" href="{{$d.Back}}">Cancel</a>
+</form>
+</div>
+{{end}}

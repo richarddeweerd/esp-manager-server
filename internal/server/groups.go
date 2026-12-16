@@ -12,10 +12,10 @@ import (
 // Public Key for their products that have none of their own.
 
 func (s *Server) groupRoutes(mux *http.ServeMux) {
+	s.keyRoutes(mux)
 	mux.HandleFunc("POST /admin/groups", s.checkedForm(s.createGroup))
 	mux.HandleFunc("POST /admin/groups/{id}", s.checkedForm(s.updateGroup))
 	mux.HandleFunc("POST /admin/groups/{id}/delete", s.checkedForm(s.deleteGroup))
-	mux.HandleFunc("POST /admin/groups/{id}/key", s.checkedForm(s.setGroupKey))
 	mux.HandleFunc("POST /admin/products/{product}/group", s.checkedForm(s.setGroup))
 }
 
@@ -100,20 +100,6 @@ func (s *Server) deleteGroup(w http.ResponseWriter, r *http.Request) {
 	redirect(w, r, "/admin/products", "Deleted the group.")
 }
 
-func (s *Server) setGroupKey(w http.ResponseWriter, r *http.Request) {
-	sess := s.session(r)
-	id, ok := groupID(r.PathValue("id"))
-	if !ok || id == 0 {
-		s.renderError(w, sess, http.StatusNotFound, "There's no such group.")
-		return
-	}
-	if err := store.SetGroupKey(r.Context(), s.db, id, r.PostForm.Get("public_key"), sess.User.Actor()); err != nil {
-		s.groupProblem(w, r, sess, err)
-		return
-	}
-	redirect(w, r, "/admin/products", "Set the group's Public Key. Its products without their own use it now.")
-}
-
 // groupProblem shows why a group change was refused on the product list, or a server error.
 func (s *Server) groupProblem(w http.ResponseWriter, r *http.Request, sess *store.Session, err error) {
 	switch {
@@ -121,8 +107,6 @@ func (s *Server) groupProblem(w http.ResponseWriter, r *http.Request, sess *stor
 		s.renderError(w, sess, http.StatusNotFound, "There's no such group.")
 	case errors.Is(err, store.ErrGroupExists):
 		s.showProducts(w, r, http.StatusConflict, "There's a group with that name already.", "", "")
-	case errors.Is(err, store.ErrGroupHasKey):
-		s.showProducts(w, r, http.StatusConflict, "The group has a Public Key already.", "", "")
 	case errors.Is(err, store.ErrGroupNotEmpty):
 		s.showProducts(w, r, http.StatusConflict, "Only an empty group can be deleted: move its products to another group, or to none, first.", "", "")
 	default:

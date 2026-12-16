@@ -349,3 +349,32 @@ func KeyFingerprint(pem string) string {
 	h := hex.EncodeToString(sum[:8])
 	return h[0:4] + " " + h[4:8] + " " + h[8:12] + " " + h[12:16]
 }
+
+// SetProductKey sets, changes or (with "") clears a product's own Public Key; without one it uses
+// its group's. Releases already published stay. The admin interface asks for a confirmation first
+// when this changes the key in effect.
+func SetProductKey(ctx context.Context, db *sql.DB, product *Product, publicKeyPEM, actor string) error {
+	publicKeyPEM, err := CleanPublicKey(publicKeyPEM)
+	if err != nil {
+		return err
+	}
+	if publicKeyPEM == product.PublicKeyPEM {
+		return nil
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `UPDATE products SET public_key_pem = ? WHERE id = ?`, publicKeyPEM, product.ID); err != nil {
+		return err
+	}
+	if err := audit(ctx, tx, actor, "set-public-key", product.Name, keyChangeDetail(map[string]any{}, product.PublicKeyPEM, publicKeyPEM)); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	product.PublicKeyPEM = publicKeyPEM
+	return nil
+}

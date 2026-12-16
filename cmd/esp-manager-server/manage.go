@@ -16,7 +16,7 @@ import (
 const cliActor = "command line"
 
 func manage(ctx context.Context, cmd string, args []string, e env) int {
-	want := map[string][2]int{"add-product": {1, 2}, "set-group-key": {2, 2}, "set-device-token": {1, 1}, "add-key": {2, 3}, "revoke-key": {1, 1},
+	want := map[string][2]int{"add-product": {1, 2}, "set-group-key": {2, 2}, "set-public-key": {2, 2}, "set-device-token": {1, 1}, "add-key": {2, 3}, "revoke-key": {1, 1},
 		"add-group": {1, 2}, "set-group": {2, 2}}[cmd]
 	if len(args) < want[0] || len(args) > want[1] {
 		fmt.Fprint(e.stderr, usage)
@@ -139,15 +139,49 @@ func manage(ctx context.Context, cmd string, args []string, e env) int {
 			} else if err != nil {
 				return err
 			}
-			key, err := e.readFile(args[1])
+			key, err := keyArg(e, args[1])
 			if err != nil {
 				return err
 			}
-			if err := store.SetGroupKey(ctx, db, g.ID, string(key), cliActor); err != nil {
+			users, err := store.GroupKeyUsers(ctx, db, g.ID)
+			if err != nil {
 				return err
 			}
-			fmt.Fprintf(e.stdout, "%s's products without their own Public Key use %s now\n", g.Name,
-				store.KeyFingerprint(string(key)))
+			if err := store.SetGroupKey(ctx, db, g.ID, key, cliActor); err != nil {
+				return err
+			}
+			if key == "" {
+				fmt.Fprintf(e.stdout, "%s has no Public Key now\n", g.Name)
+			} else {
+				fmt.Fprintf(e.stdout, "%s's Public Key is %s now\n", g.Name, store.KeyFingerprint(key))
+			}
+			if len(users) > 0 {
+				fmt.Fprintf(e.stdout, "it applies to: %s\n", strings.Join(users, ", "))
+			}
+		case "set-public-key":
+			p, err := product(args[0])
+			if err != nil {
+				return err
+			}
+			key, err := keyArg(e, args[1])
+			if err != nil {
+				return err
+			}
+			if err := store.SetProductKey(ctx, db, p, key, cliActor); err != nil {
+				return err
+			}
+			effect, err := p.KeyInEffect(ctx, db)
+			if err != nil {
+				return err
+			}
+			switch {
+			case effect.PEM == "":
+				fmt.Fprintf(e.stdout, "%s has no Public Key now: uploads are refused\n", p.Name)
+			case effect.Group != "":
+				fmt.Fprintf(e.stdout, "%s uses the Public Key of group %s now (%s)\n", p.Name, effect.Group, store.KeyFingerprint(effect.PEM))
+			default:
+				fmt.Fprintf(e.stdout, "%s's Public Key is %s now\n", p.Name, store.KeyFingerprint(effect.PEM))
+			}
 		case "revoke-key":
 			id := strings.TrimPrefix(args[0], "espms_")
 			id, _, _ = strings.Cut(id, "_")
@@ -165,4 +199,19 @@ func manage(ctx context.Context, cmd string, args []string, e env) int {
 		return exitFailed
 	}
 	return exitOK
+}
+
+// keyArg reads a Public Key file, or "" for "none".
+func keyArg(e env, arg string) (string, error) {
+	if arg == "none" {
+		return "", nil
+	}
+	key, err := e.readFile(arg)
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(string(key)) == "" {
+		return "", fmt.Errorf("%s is empty; use none to remove the key", arg)
+	}
+	return string(key), nil
 }

@@ -85,12 +85,7 @@ func TestGroupPublicKeyPages(t *testing.T) {
 	groupKey := publicPEM(t, newKey(t))
 	expectRedirect(t, b.post("/admin/groups/"+gid+"/key", url.Values{"public_key": {groupKey}}), "/admin/products")
 	fp := store.KeyFingerprint(groupKey)
-	expectPage(t, b.get("/admin/products"), 200, "Set the group&#39;s Public Key.", fp)
-	if strings.Contains(b.get("/admin/products").Body.String(), `action="/admin/groups/`+gid+`/key"`) {
-		t.Error("the form to set a key is still shown")
-	}
-	expectPage(t, b.post("/admin/groups/"+gid+"/key", url.Values{"public_key": {publicPEM(t, newKey(t))}}),
-		http.StatusConflict, "has a Public Key already")
+	expectPage(t, b.get("/admin/products"), 200, "Set the group&#39;s Public Key.", fp, "Change the group's Public Key")
 	page := b.get("/admin/products/lamp-r1?tab=settings")
 	expectPage(t, page, 200, fp, "the Public Key of the group Lamps")
 	if strings.Contains(page.Body.String(), "No Public Key") {
@@ -102,4 +97,59 @@ func TestGroupPublicKeyPages(t *testing.T) {
 
 	expectRedirect(t, b.post("/admin/products/lamp-r1/group", url.Values{"group": {""}}), "/admin/products/lamp-r1?tab=settings")
 	expectPage(t, b.get("/admin/products/lamp-r1?tab=settings"), 200, "keeps its old group&#39;s Public Key", fp, "lamp-r1's own Public Key")
+}
+
+// Changing or removing a key in use asks first, naming the products it applies to.
+func TestChangingAPublicKeyAsksFirst(t *testing.T) {
+	f, b := newAdminFixture(t)
+	b.login()
+	ctx := context.Background()
+	b.post("/admin/groups", url.Values{"name": {"Lamps"}})
+	g, _ := store.GroupByName(ctx, f.s.db, "Lamps")
+	gid := strconv.FormatInt(g.ID, 10)
+	first, second := publicPEM(t, newKey(t)), publicPEM(t, newKey(t))
+	expectRedirect(t, b.post("/admin/groups/"+gid+"/key", url.Values{"public_key": {first}}), "/admin/products")
+	for _, name := range []string{"lamp-r1", "lamp-r2"} {
+		expectRedirect(t, b.post("/admin/products", url.Values{"name": {name}, "group": {gid}}), "/admin/products/"+name+"?tab=upload")
+	}
+
+	// The group's key: a confirmation listing both products, then the change.
+	expectPage(t, b.post("/admin/groups/"+gid+"/key", url.Values{"public_key": {"junk"}}), http.StatusBadRequest, "The Public Key")
+	page := b.post("/admin/groups/"+gid+"/key", url.Values{"public_key": {second}})
+	expectPage(t, page, 200, "Change the Public Key of the group Lamps", "lamp-r1", "lamp-r2",
+		store.KeyFingerprint(first), store.KeyFingerprint(second), "Devices only accept releases", `name="confirm" value="1"`)
+	if g, _ := store.GroupByID(ctx, f.s.db, g.ID); g.PublicKeyPEM != first {
+		t.Fatal("changed before the confirmation")
+	}
+	expectRedirect(t, b.post("/admin/groups/"+gid+"/key", url.Values{"public_key": {second}, "confirm": {"1"}}), "/admin/products")
+	if g, _ := store.GroupByID(ctx, f.s.db, g.ID); g.PublicKeyPEM != strings.TrimSpace(second)+"\n" {
+		t.Fatal("not changed after the confirmation")
+	}
+
+	// A product's own key over the group's asks too; going back to the group's as well.
+	b.get("/admin/products/lamp-r1?tab=settings")
+	expectPage(t, b.post("/admin/products/lamp-r1/key", url.Values{"public_key": {first}}), 200,
+		"Change the Public Key of lamp-r1", store.KeyFingerprint(second), store.KeyFingerprint(first))
+	expectRedirect(t, b.post("/admin/products/lamp-r1/key", url.Values{"public_key": {first}, "confirm": {"1"}}),
+		"/admin/products/lamp-r1?tab=settings")
+	expectPage(t, b.get("/admin/products/lamp-r1?tab=settings"), 200, "Set lamp-r1&#39;s Public Key.", "lamp-r1's own Public Key",
+		"Use the group's Public Key instead")
+	expectPage(t, b.post("/admin/products/lamp-r1/key", url.Values{"clear": {"1"}}), 200, "Change the Public Key of lamp-r1", "Remove the key")
+	expectRedirect(t, b.post("/admin/products/lamp-r1/key", url.Values{"clear": {"1"}, "confirm": {"1"}}),
+		"/admin/products/lamp-r1?tab=settings")
+	expectPage(t, b.get("/admin/products/lamp-r1?tab=settings"), 200, "uses the group&#39;s Public Key now", "the Public Key of the group Lamps")
+
+	// Removing the group's key: both products are left without one.
+	page = b.post("/admin/groups/"+gid+"/key", url.Values{"clear": {"1"}})
+	expectPage(t, page, 200, "uploads to them are refused", "lamp-r1", "lamp-r2")
+	expectRedirect(t, b.post("/admin/groups/"+gid+"/key", url.Values{"clear": {"1"}, "confirm": {"1"}}), "/admin/products")
+	expectPage(t, b.get("/admin/products/lamp-r2?tab=settings"), 200, "No Public Key")
+	// Setting a key where none is in effect needs no confirmation.
+	expectRedirect(t, b.post("/admin/products/lamp-r2/key", url.Values{"public_key": {first}}), "/admin/products/lamp-r2?tab=settings")
+	if n := auditCount(t, f.s, "set-group-key", localActor); n != 3 {
+		t.Errorf("%d set-group-key entries, want 3", n)
+	}
+	if n := auditCount(t, f.s, "set-public-key", localActor); n != 3 {
+		t.Errorf("%d set-public-key entries, want 3", n)
+	}
 }

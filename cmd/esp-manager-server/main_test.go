@@ -269,21 +269,32 @@ func TestManagementCommands(t *testing.T) {
 	if code, _, errOut := cmd("", "set-group-key", "nothing", key); code != exitFailed || !strings.Contains(errOut, `no group "nothing"`) {
 		t.Errorf("set-group-key for an unknown group: %d %q", code, errOut)
 	}
-	if code, out, errOut := cmd("", "set-group-key", "Thermostats", key); code != exitOK || !strings.Contains(out, "use ") {
+	if code, out, errOut := cmd("", "set-group-key", "Thermostats", key); code != exitOK || !strings.Contains(out, "Public Key is") {
 		t.Errorf("set-group-key: %d %q %q", code, out, errOut)
 	}
-	if code, _, errOut := cmd("", "set-group-key", "Thermostats", key); code != exitFailed || !strings.Contains(errOut, "already") {
-		t.Errorf("set-group-key twice: %d %q", code, errOut)
-	}
 	cmd("", "set-group", "thermostat-r2", "Thermostats")
+	if code, out, errOut := cmd("", "set-group-key", "Thermostats", "none"); code != exitOK || !strings.Contains(out, "no Public Key now") ||
+		!strings.Contains(out, "applies to: thermostat-r2") {
+		t.Errorf("removing the group's key: %d %q %q", code, out, errOut)
+	}
+	if code, _, errOut := cmd("", "set-public-key", "thermostat-r2", "main.go"); code != exitFailed || !strings.Contains(errOut, "Public Key") {
+		t.Errorf("a broken key: %d %q", code, errOut)
+	}
+	if code, out, errOut := cmd("", "set-public-key", "thermostat-r2", key); code != exitOK || !strings.Contains(out, "thermostat-r2's Public Key is") {
+		t.Errorf("set-public-key: %d %q %q", code, out, errOut)
+	}
+	cmd("", "set-group-key", "Thermostats", key)
+	if code, out, _ := cmd("", "set-public-key", "thermostat-r2", "none"); code != exitOK || !strings.Contains(out, "uses the Public Key of group Thermostats") {
+		t.Errorf("back to the group's key: %d %q", code, out)
+	}
 	if code, out, _ := cmd("", "set-group", "thermostat-r2", "-"); code != exitOK || !strings.Contains(out, "keeps its old group's Public Key") {
 		t.Errorf("leaving the group: %d %q", code, out)
 	}
 
 	var actions int
 	db.QueryRow(`SELECT count(*) FROM audit_log WHERE actor = 'command line'`).Scan(&actions)
-	if actions != 11 {
-		t.Errorf("%d audit entries, want 11 (product, key, token, revoke, group, set-group twice, product, group key, set-group twice)", actions)
+	if actions != 15 {
+		t.Errorf("%d audit entries, want 15 (product, key, token, revoke, group, set-group twice, product, group key three times, set-group twice, product key twice)", actions)
 	}
 }
 

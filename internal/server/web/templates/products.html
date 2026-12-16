@@ -33,13 +33,18 @@
     <input type="text" id="group-description-{{.ID}}" name="description" value="{{.Description}}" maxlength="200"></div>
   <button class="btn">Save group</button>
 </form>
-{{if not .PublicKeyPEM}}
 <form method="post" action="/admin/groups/{{.ID}}/key">
   <input type="hidden" name="csrf" value="{{$csrf}}">
-  <div class="field"><label for="group-key-{{.ID}}">Public Key</label>
+  <div class="field"><label for="group-key-{{.ID}}">{{if .PublicKeyPEM}}New Public Key{{else}}Public Key{{end}}</label>
     <textarea id="group-key-{{.ID}}" name="public_key" required placeholder="-----BEGIN PUBLIC KEY-----"></textarea>
-    <small>Used by the group's products that have no Public Key of their own, now and later. Uploads to them must be signed with its Signing Key.</small></div>
-  <button class="btn">Set the group's Public Key</button>
+    <small>Used by the group's products that have no Public Key of their own, now and later. Uploads to them must be signed with its Signing Key.{{if .PublicKeyPEM}} Now <code>{{fingerprint .PublicKeyPEM}}</code>; you'll see which products a change affects before it's made.{{end}}</small></div>
+  <button class="btn">{{if .PublicKeyPEM}}Change the group's Public Key{{else}}Set the group's Public Key{{end}}</button>
+</form>
+{{if .PublicKeyPEM}}
+<form method="post" action="/admin/groups/{{.ID}}/key">
+  <input type="hidden" name="csrf" value="{{$csrf}}">
+  <input type="hidden" name="clear" value="1">
+  <button class="btn secondary">Remove the group's Public Key</button>
 </form>
 {{end}}
 <form method="post" action="/admin/groups/{{.ID}}/delete">
