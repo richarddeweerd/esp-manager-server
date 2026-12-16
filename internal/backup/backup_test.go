@@ -120,7 +120,7 @@ func TestBackupAndRestore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cur, err := store.Current(ctx, restored, p.ID, "stable"); err != nil || cur.Version != "1.1.0" {
+	if cur, err := store.ServedRelease(ctx, restored, p.ID, "stable"); err != nil || cur.Version != "1.1.0" {
 		t.Errorf("stable after restoring: %+v %v", cur, err)
 	}
 
