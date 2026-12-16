@@ -1,14 +1,16 @@
-# Publish each tagged build to the beta channel of an esp-manager-server.
+# Publish each tagged build to the beta channel of an esp-manager-server, for two hardware
+# revisions of one device: products thermostat-r1 and thermostat-r2 in one group, built from the
+# PlatformIO environments esp32dev and esp32-s3-devkitc-1.
 #
 # CI/CD variables (Settings → CI/CD → Variables), both protected, so only protected tags see
 # them (protect v* tags under Settings → Repository):
 #   SIGNING_KEY   type "File", visible: the Signing Key from sign-firmware.py new-key (a PEM has
-#                 several lines, so GitLab can't mask it)
-#   UPDATES_KEY   masked: an API key for this product, made on its page in the admin interface
-# The server and product:
+#                 several lines, so GitLab can't mask it). Its Public Key is the group's.
+#   UPDATES_KEY   masked: an API key for the group, made under Edit group on the product list.
+#                 It uploads to every product in the group. (For a single product, use a key
+#                 made on that product's Access tab, and drop the matrix.)
 variables:
   UPDATE_SERVER: https://updates.example.com
-  PRODUCT: thermostat
   # The EspManager release whose sign-firmware.py to use.
   ESPMANAGER_VERSION: v0.7.0
 
@@ -17,18 +19,25 @@ publish-beta:
   image: python:3.13
   rules:
     - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+/
+  parallel:
+    matrix:
+      - PRODUCT: thermostat-r1
+        ENV: esp32dev
+      - PRODUCT: thermostat-r2
+        ENV: esp32-s3-devkitc-1
   needs:
     - job: build              # your build job, which keeps .pio/build/<env>/firmware.bin and
       artifacts: true         # firmware.factory.bin (the whole flash, for installing on new devices)
   script:
     - VERSION="${CI_COMMIT_TAG#v}"
+    - BUILD=".pio/build/${ENV}"
     - curl -fsSL -o sign-firmware.py
         "https://raw.githubusercontent.com/richarddeweerd/esp-manager/${ESPMANAGER_VERSION}/scripts/sign-firmware.py"
     - python3 sign-firmware.py sign --key "$SIGNING_KEY" --version "$VERSION" --channel beta
-        --notes "Built from ${CI_COMMIT_SHORT_SHA}" --out beta.json .pio/build/esp32dev/firmware.bin
+        --notes "Built from ${CI_COMMIT_SHORT_SHA}" --out beta.json "${BUILD}/firmware.bin"
     # Folded, since "Authorization: Bearer" would otherwise read as a YAML key.
     - >-
       curl --fail-with-body -H "Authorization: Bearer ${UPDATES_KEY}"
-      -F channel=beta -F manifest=@beta.json -F image=@.pio/build/esp32dev/firmware.bin
-      -F factory=@.pio/build/esp32dev/firmware.factory.bin
+      -F channel=beta -F manifest=@beta.json -F image=@"${BUILD}/firmware.bin"
+      -F factory=@"${BUILD}/firmware.factory.bin"
       "${UPDATE_SERVER}/api/v1/products/${PRODUCT}/releases"
