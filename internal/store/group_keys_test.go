@@ -228,13 +228,14 @@ func TestGroupAPIKeys(t *testing.T) {
 	if _, err := SetProductGroup(ctx, db, in, lamps.ID, "Ann"); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := CreateGroupAPIKey(ctx, db, lamps, "ci", []string{"no spaces"}, "Ann"); err == nil {
+	if _, _, err := CreateAPIKey(ctx, db, GroupKeys(lamps), "ci", "no spaces", "Ann"); err == nil {
 		t.Error("a bad channel was accepted")
 	}
-	token, id, err := CreateGroupAPIKey(ctx, db, lamps, "ci", []string{"beta"}, "Ann")
+	token, info, err := CreateAPIKey(ctx, db, GroupKeys(lamps), "ci", "beta", "Ann")
 	if err != nil {
 		t.Fatal(err)
 	}
+	id := info.ID
 	k, err := AuthenticateAPIKey(ctx, db, token)
 	if err != nil {
 		t.Fatal(err)
@@ -250,24 +251,22 @@ func TestGroupAPIKeys(t *testing.T) {
 	if !k.Covers(out) {
 		t.Error("a product added later isn't covered")
 	}
-	productToken, productKey, _ := CreateAPIKey(ctx, db, in, "own", nil, "Ann")
+	productToken, productInfo, _ := CreateAPIKey(ctx, db, ProductKeys(in), "own", "", "Ann")
+	productKey := productInfo.ID
 	if pk, _ := AuthenticateAPIKey(ctx, db, productToken); pk.Covers(out) || !pk.Covers(in) {
 		t.Error("a product key covers another product")
 	}
 
-	if g, err := APIKeyGroup(ctx, db, id); err != nil || g != lamps.ID {
-		t.Errorf("APIKeyGroup: %d %v", g, err)
+	if err := RevokeAPIKey(ctx, db, ptr(GroupKeys(lamps)), productKey, "Ann"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a product key revoked as the group's: %v", err)
 	}
-	if _, err := APIKeyGroup(ctx, db, productKey); !errors.Is(err, ErrNotFound) {
-		t.Errorf("APIKeyGroup of a product key: %v", err)
+	if keys, err := ListAPIKeys(ctx, db, GroupKeys(lamps)); err != nil || len(keys) != 1 || keys[0].ID != id {
+		t.Errorf("the group's keys: %+v %v", keys, err)
 	}
-	if keys, err := GroupAPIKeys(ctx, db, lamps.ID); err != nil || len(keys) != 1 || keys[0].ID != id {
-		t.Errorf("GroupAPIKeys: %+v %v", keys, err)
-	}
-	if keys, _ := APIKeys(ctx, db, in.ID); len(keys) != 1 || keys[0].ID != productKey {
+	if keys, _ := ListAPIKeys(ctx, db, ProductKeys(in)); len(keys) != 1 || keys[0].ID != productKey {
 		t.Errorf("the product's own keys: %+v", keys)
 	}
-	if err := RevokeAPIKey(ctx, db, id, "Ann"); err != nil {
+	if err := RevokeAPIKey(ctx, db, ptr(GroupKeys(lamps)), token, "Ann"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := AuthenticateAPIKey(ctx, db, token); !errors.Is(err, ErrBadKey) {

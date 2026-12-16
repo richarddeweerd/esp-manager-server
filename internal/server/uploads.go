@@ -172,10 +172,7 @@ func (s *Server) doUpload(w http.ResponseWriter, r *http.Request) (*uploaded, er
 		return nil, err
 	}
 	if product == nil || !key.Covers(product) {
-		if key.GroupID != 0 {
-			return nil, fail(http.StatusForbidden, "forbidden", "this key uploads to the products in group %s only", key.Group)
-		}
-		return nil, fail(http.StatusForbidden, "forbidden", "this key uploads to %s only", key.Product)
+		return nil, fail(http.StatusForbidden, "forbidden", "this key uploads to %s only", key.Describe())
 	}
 	s.limitUploadTime(w)
 

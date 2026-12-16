@@ -213,18 +213,29 @@ func TestListProductsAndKeys(t *testing.T) {
 		t.Fatalf("products %+v %v", list, err)
 	}
 
-	_, id, err := CreateAPIKey(ctx, db, p, "ci", []string{"beta"}, "Ann")
-	if err != nil {
+	_, info, err := CreateAPIKey(ctx, db, ProductKeys(p), "ci", " beta, ", "Ann")
+	if err != nil || len(info.Channels) != 1 || info.Channels[0] != "beta" {
+		t.Fatal(info, err)
+	}
+	id := info.ID
+	var bad *BadInput
+	if _, _, err := CreateAPIKey(ctx, db, ProductKeys(p), " ", "", "Ann"); !errors.As(err, &bad) {
+		t.Errorf("no name: %v", err)
+	}
+	other := testProduct(t, db, "other")
+	if err := RevokeAPIKey(ctx, db, ptr(ProductKeys(other)), id, "Ann"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("another product's key: %v", err)
+	}
+	if err := RevokeAPIKey(ctx, db, ptr(ProductKeys(p)), id, "Ann"); err != nil {
 		t.Fatal(err)
 	}
-	RevokeAPIKey(ctx, db, id, "Ann")
-	keys, err := APIKeys(ctx, db, p.ID)
+	if err := RevokeAPIKey(ctx, db, nil, id, "Ann"); !errors.Is(err, ErrRevoked) {
+		t.Errorf("twice: %v", err)
+	}
+	keys, err := ListAPIKeys(ctx, db, ProductKeys(p))
 	if err != nil || len(keys) != 1 || keys[0].Name != "ci" || keys[0].RevokedAt == nil ||
 		len(keys[0].Channels) != 1 || keys[0].CreatedBy != "Ann" {
 		t.Fatalf("keys %+v %v", keys, err)
-	}
-	if name, err := APIKeyProduct(ctx, db, id); err != nil || name != "thermostat" {
-		t.Errorf("APIKeyProduct %q %v", name, err)
 	}
 }
 
@@ -257,3 +268,5 @@ func TestDeviceTokens(t *testing.T) {
 		t.Errorf("%d audit entries for refusals", n)
 	}
 }
+
+func ptr[T any](v T) *T { return &v }

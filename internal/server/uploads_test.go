@@ -64,7 +64,7 @@ func newUploadFixture(t *testing.T) *uploadFixture {
 }
 
 func (f *uploadFixture) newAPIKey(name string, channels []string) string {
-	key, _, err := store.CreateAPIKey(context.Background(), f.s.db, f.product, name, channels, "test")
+	key, _, err := store.CreateAPIKey(context.Background(), f.s.db, store.ProductKeys(f.product), name, strings.Join(channels, ","), "test")
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -266,15 +266,15 @@ func TestAuthorisation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	heaterKey, _, _ := store.CreateAPIKey(context.Background(), f.s.db, heater, "heater ci", nil, "test")
+	heaterKey, _, _ := store.CreateAPIKey(context.Background(), f.s.db, store.ProductKeys(heater), "heater ci", "", "test")
 	f.expect(f.post("thermostat", heaterKey, parts...), 403, "forbidden")
 	f.expect(f.post("heater", f.key, parts...), 403, "forbidden")
 
 	betaOnly := f.newAPIKey("beta only", []string{"beta", "nightly"})
 	f.expect(f.post("thermostat", betaOnly, parts...), 403, "forbidden")
 
-	revoked, id, _ := store.CreateAPIKey(context.Background(), f.s.db, f.product, "old", nil, "test")
-	if err := store.RevokeAPIKey(context.Background(), f.s.db, id, "test"); err != nil {
+	revoked, _, _ := store.CreateAPIKey(context.Background(), f.s.db, store.ProductKeys(f.product), "old", "", "test")
+	if err := store.RevokeAPIKey(context.Background(), f.s.db, nil, revoked, "test"); err != nil {
 		t.Fatal(err)
 	}
 	f.expect(f.post("thermostat", revoked, parts...), 401, "unauthorized")

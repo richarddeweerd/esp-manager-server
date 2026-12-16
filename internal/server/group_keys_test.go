@@ -168,7 +168,7 @@ func TestGroupAPIKeyUploads(t *testing.T) {
 	store.ChangeGroupKey(ctx, f.s.db, lamps.ID, publicPEM(t, f.signer), true, "test")
 	lamp, _ := store.CreateProduct(ctx, f.s.db, "lamp-r1", "")
 	store.SetProductGroup(ctx, f.s.db, lamp, lamps.ID, "test")
-	key, _, err := store.CreateGroupAPIKey(ctx, f.s.db, lamps, "ci", []string{"beta"}, "test")
+	key, _, err := store.CreateAPIKey(ctx, f.s.db, store.GroupKeys(lamps), "ci", "beta", "test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +210,7 @@ func TestGroupAPIKeyPages(t *testing.T) {
 	expectPage(t, b.post("/admin/groups/999/keys", url.Values{"name": {"ci"}}), http.StatusNotFound)
 	page := b.post("/admin/groups/"+gid+"/keys", url.Values{"name": {"GitLab CI"}, "channels": {"beta, stable"}})
 	expectPage(t, page, 200, "espms_", "the products in group Lamps", "beta, stable")
-	keys, _ := store.GroupAPIKeys(ctx, f.s.db, g.ID)
+	keys, _ := store.ListAPIKeys(ctx, f.s.db, store.GroupKeys(g))
 	if len(keys) != 1 {
 		t.Fatalf("%d group keys", len(keys))
 	}
@@ -224,7 +224,7 @@ func TestGroupAPIKeyPages(t *testing.T) {
 	// A product's key can't be revoked through a group, nor a group's key through another group.
 	b.get("/admin/products/thermostat?tab=access")
 	b.post("/admin/products/thermostat/keys", url.Values{"name": {"own"}})
-	own, _ := store.APIKeys(ctx, f.s.db, f.product.ID)
+	own, _ := store.ListAPIKeys(ctx, f.s.db, store.ProductKeys(f.product))
 	expectPage(t, b.post("/admin/groups/"+gid+"/keys/"+own[0].ID+"/revoke", nil), http.StatusNotFound)
 	b.post("/admin/groups", url.Values{"name": {"Heaters"}})
 	h, _ := store.GroupByName(ctx, f.s.db, "Heaters")

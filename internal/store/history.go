@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"strings"
 	"time"
 
 	"github.com/richarddeweerd/esp-manager-server/internal/manifest"
@@ -287,80 +286,4 @@ func DeleteRelease(ctx context.Context, db *sql.DB, product *Product, id int64, 
 		}
 	}
 	return removeImage(r.SHA256)
-}
-
-// APIKeyInfo is an API key as the key list shows it; the secret is never kept.
-type APIKeyInfo struct {
-	ID         string
-	Name       string
-	Channels   []string
-	CreatedBy  string
-	CreatedAt  time.Time
-	LastUsedAt *time.Time
-	RevokedAt  *time.Time
-}
-
-// APIKeys returns the product's own keys, newest first, revoked ones included.
-func APIKeys(ctx context.Context, db *sql.DB, productID int64) ([]APIKeyInfo, error) {
-	return listKeys(ctx, db, "product_id", productID)
-}
-
-// GroupAPIKeys returns a group's keys, which upload to all its products, newest first, revoked
-// ones included.
-func GroupAPIKeys(ctx context.Context, db *sql.DB, groupID int64) ([]APIKeyInfo, error) {
-	return listKeys(ctx, db, "group_id", groupID)
-}
-
-// APIKeyGroup returns the group of a group key, or ErrNotFound for an unknown or product key.
-func APIKeyGroup(ctx context.Context, db *sql.DB, id string) (int64, error) {
-	var group int64
-	err := db.QueryRowContext(ctx, `SELECT group_id FROM api_keys WHERE id = ? AND group_id IS NOT NULL`, id).Scan(&group)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, ErrNotFound
-	}
-	return group, err
-}
-
-func listKeys(ctx context.Context, db *sql.DB, column string, id int64) ([]APIKeyInfo, error) {
-	rows, err := db.QueryContext(ctx, `SELECT id, name, channels, created_by, created_at, last_used_at, revoked_at
-		FROM api_keys WHERE `+column+` = ? ORDER BY created_at DESC, id`, id)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []APIKeyInfo
-	for rows.Next() {
-		var k APIKeyInfo
-		var channels sql.NullString
-		var created int64
-		var used, revoked sql.NullInt64
-		if err := rows.Scan(&k.ID, &k.Name, &channels, &k.CreatedBy, &created, &used, &revoked); err != nil {
-			return nil, err
-		}
-		k.CreatedAt = time.Unix(created, 0)
-		if channels.Valid && channels.String != "" {
-			k.Channels = strings.Split(channels.String, ",")
-		}
-		if used.Valid {
-			t := time.Unix(used.Int64, 0)
-			k.LastUsedAt = &t
-		}
-		if revoked.Valid {
-			t := time.Unix(revoked.Int64, 0)
-			k.RevokedAt = &t
-		}
-		out = append(out, k)
-	}
-	return out, rows.Err()
-}
-
-// APIKeyProduct returns the name of the product a key belongs to, or ErrNotFound.
-func APIKeyProduct(ctx context.Context, db *sql.DB, id string) (string, error) {
-	var name string
-	err := db.QueryRowContext(ctx, `SELECT p.name FROM api_keys k JOIN products p ON p.id = k.product_id
-		WHERE k.id = ?`, id).Scan(&name)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", ErrNotFound
-	}
-	return name, err
 }

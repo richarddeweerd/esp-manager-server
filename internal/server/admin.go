@@ -69,7 +69,7 @@ func (s *Server) showProducts(w http.ResponseWriter, r *http.Request, status int
 		if secs[i].Group == nil {
 			continue
 		}
-		if secs[i].Keys, err = store.GroupAPIKeys(r.Context(), s.db, secs[i].Group.ID); err != nil {
+		if secs[i].Keys, err = store.ListAPIKeys(r.Context(), s.db, store.GroupKeys(secs[i].Group)); err != nil {
 			s.pageError(w, r, sess, err)
 			return
 		}
@@ -182,7 +182,7 @@ func (s *Server) showProduct(w http.ResponseWriter, r *http.Request, p *store.Pr
 		s.pageError(w, r, sess, err)
 		return
 	}
-	keys, err := store.APIKeys(r.Context(), s.db, p.ID)
+	keys, err := store.ListAPIKeys(r.Context(), s.db, store.ProductKeys(p))
 	if err != nil {
 		s.pageError(w, r, sess, err)
 		return
@@ -244,7 +244,7 @@ func (s *Server) showProduct(w http.ResponseWriter, r *http.Request, p *store.Pr
 		}
 	}
 	if p.GroupID != 0 {
-		groupKeys, err := store.GroupAPIKeys(r.Context(), s.db, p.GroupID)
+		groupKeys, err := store.ListAPIKeys(r.Context(), s.db, store.KeyOwner{GroupID: p.GroupID})
 		if err != nil {
 			s.pageError(w, r, sess, err)
 			return
@@ -542,56 +542,54 @@ type keyData struct {
 }
 
 func (s *Server) createKey(w http.ResponseWriter, r *http.Request) {
-	p := s.adminProduct(w, r)
-	if p == nil {
-		return
+	if p := s.adminProduct(w, r); p != nil {
+		s.createAPIKey(w, r, store.ProductKeys(p), "/admin/products/"+p.Name+"?tab=access", func(problem string) {
+			s.showProduct(w, r, p, http.StatusBadRequest, problem, "", "access")
+		})
 	}
-	sess := s.session(r)
-	var channels []string
-	for _, c := range strings.Split(r.PostForm.Get("channels"), ",") {
-		if c = strings.TrimSpace(c); c != "" {
-			channels = append(channels, c)
-		}
-	}
-	name := strings.TrimSpace(r.PostForm.Get("name"))
-	key, _, err := store.CreateAPIKey(r.Context(), s.db, p, name, channels, sess.User.Actor())
-	if err != nil {
-		// CreateAPIKey only refuses a bad name or channel, in words for people.
-		s.showProduct(w, r, p, http.StatusBadRequest, err.Error(), "", "access")
-		return
-	}
-	s.log.Info("API key created", "product", p.Name, "name", name, "by", sess.User.Actor())
-	// Shown once, straight from the POST: never in a URL, a cookie or the log.
-	s.render(w, http.StatusOK, "key", view{Title: "New API key", Session: sess,
-		Data: keyData{Name: name, Key: key, Channels: channels, Covers: p.Name,
-			Back: "/admin/products/" + p.Name + "?tab=access"}})
 }
 
 func (s *Server) revokeKey(w http.ResponseWriter, r *http.Request) {
-	p := s.adminProduct(w, r)
-	if p == nil {
-		return
+	if p := s.adminProduct(w, r); p != nil {
+		s.revokeAPIKey(w, r, store.ProductKeys(p), r.PathValue("id"), "/admin/products/"+p.Name+"?tab=access")
 	}
+}
+
+// createAPIKey makes an API key for owner from the form and shows it once; refuse shows the form's
+// page again with a problem. back is where the key page's Done goes.
+func (s *Server) createAPIKey(w http.ResponseWriter, r *http.Request, owner store.KeyOwner, back string, refuse func(problem string)) {
 	sess := s.session(r)
-	id := r.PathValue("id")
-	owner, err := store.APIKeyProduct(r.Context(), s.db, id)
-	if errors.Is(err, store.ErrNotFound) || (err == nil && owner != p.Name) {
-		s.renderError(w, sess, http.StatusNotFound, p.Name+" has no such API key.")
-		return
-	}
-	if err == nil {
-		err = store.RevokeAPIKey(r.Context(), s.db, id, sess.User.Actor())
-	}
-	if errors.Is(err, store.ErrNotFound) {
-		redirect(w, r, "/admin/products/"+p.Name+"?tab=access", "That key was revoked already.")
+	key, info, err := store.CreateAPIKey(r.Context(), s.db, owner, r.PostForm.Get("name"), r.PostForm.Get("channels"), sess.User.Actor())
+	var bad *store.BadInput
+	if errors.As(err, &bad) {
+		refuse(bad.Error())
 		return
 	}
 	if err != nil {
 		s.pageError(w, r, sess, err)
 		return
 	}
-	s.log.Info("API key revoked", "product", p.Name, "key", id, "by", sess.User.Actor())
-	redirect(w, r, "/admin/products/"+p.Name+"?tab=access", "Revoked the key "+id+". Uploads with it are refused from now on.")
+	s.log.Info("API key created", "for", owner.Describe(), "key", info.ID, "name", info.Name, "by", sess.User.Actor())
+	// Shown once, straight from the POST: never in a URL, a cookie or the log.
+	s.render(w, http.StatusOK, "key", view{Title: "New API key", Session: sess,
+		Data: keyData{Name: info.Name, Key: key, Channels: info.Channels, Covers: owner.Describe(), Back: back}})
+}
+
+// revokeAPIKey revokes owner's key id and goes back.
+func (s *Server) revokeAPIKey(w http.ResponseWriter, r *http.Request, owner store.KeyOwner, id, back string) {
+	sess := s.session(r)
+	err := store.RevokeAPIKey(r.Context(), s.db, &owner, id, sess.User.Actor())
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		s.renderError(w, sess, http.StatusNotFound, "There's no such API key for "+owner.Describe()+".")
+	case errors.Is(err, store.ErrRevoked):
+		redirect(w, r, back, "That key was revoked already.")
+	case err != nil:
+		s.pageError(w, r, sess, err)
+	default:
+		s.log.Info("API key revoked", "for", owner.Describe(), "key", id, "by", sess.User.Actor())
+		redirect(w, r, back, "Revoked the key "+id+". Uploads with it are refused from now on.")
+	}
 }
 
 // auditPageSize is how many audit entries one page shows.

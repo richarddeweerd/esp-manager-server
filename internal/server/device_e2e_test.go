@@ -61,7 +61,7 @@ func TestADeviceInstallsASignedReleaseThroughATLSProxy(t *testing.T) {
 	defer proxy.Close()
 
 	// CI uploads the release sign-firmware.py wrote, with an API key, as curl -F would.
-	key, _, err := store.CreateAPIKey(ctx, s.db, p, "ci", []string{"stable"}, "test")
+	key, _, err := store.CreateAPIKey(ctx, s.db, store.ProductKeys(p), "ci", "stable", "test")
 	if err != nil {
 		t.Fatal(err)
 	}
