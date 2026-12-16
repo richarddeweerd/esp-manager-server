@@ -4,6 +4,10 @@ All notable changes to esp-manager-server are recorded here. The format follows 
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-16
+
+A fix on the product page and internal restructuring from an architecture review. The database schema (version 6) and the settings don't change, so 0.5.0 and 0.5.1 can replace each other.
+
 ### Fixed
 
 - A product's *Settings* tab offered *Use the group's Public Key instead* whenever the product was in a group, also when the group had no Public Key; it now offers *Remove the Public Key* then (#21).
@@ -114,7 +118,8 @@ The first release: an Update Server for EspManager 0.7.0 and later.
 - `SQLITE_JOURNAL_MODE=delete` for volumes on NFS.
 - A Docker image, `ghcr.io/richarddeweerd/esp-manager-server`, for linux/amd64, running as a non-root user with its data in `/data`.
 
-[Unreleased]: https://github.com/richarddeweerd/esp-manager-server/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/richarddeweerd/esp-manager-server/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/richarddeweerd/esp-manager-server/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/richarddeweerd/esp-manager-server/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/richarddeweerd/esp-manager-server/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/richarddeweerd/esp-manager-server/compare/v0.3.1...v0.4.0
