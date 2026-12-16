@@ -287,6 +287,13 @@ func ImageSize(ctx context.Context, db *sql.DB, productID int64, sha string) (in
 	return size, err
 }
 
+// ImageUsers returns how many of the product's releases use the image with that SHA-256.
+func ImageUsers(ctx context.Context, db *sql.DB, productID int64, sha string) (int, error) {
+	var n int
+	err := db.QueryRowContext(ctx, `SELECT count(*) FROM releases WHERE product_id = ? AND sha256 = ?`, productID, sha).Scan(&n)
+	return n, err
+}
+
 // ImageKnown reports whether the product with that name has an image, or a factory image, with
 // that SHA-256.
 func ImageKnown(ctx context.Context, db *sql.DB, product, sha string) (bool, error) {

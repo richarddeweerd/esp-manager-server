@@ -2,20 +2,15 @@ package server
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"mime"
 	"mime/multipart"
 	"net/http"
-	"os"
-	"path/filepath"
 	"time"
 
+	"github.com/richarddeweerd/esp-manager-server/internal/images"
 	"github.com/richarddeweerd/esp-manager-server/internal/manifest"
 	"github.com/richarddeweerd/esp-manager-server/internal/publish"
 	"github.com/richarddeweerd/esp-manager-server/internal/store"
@@ -106,19 +101,7 @@ func (s *Server) logPublished(ctx context.Context, res *publish.Result, by strin
 
 // publisher publishes uploads into the server's database and images folder.
 func (s *Server) publisher() *publish.Publisher {
-	return &publish.Publisher{DB: s.db, Images: serverImages{s}, MaxImageSize: s.cfg.MaxImageSize, Log: s.log.Error}
-}
-
-// serverImages is the images folder as publish.Library.
-type serverImages struct{ s *Server }
-
-func (l serverImages) Lock()   { l.s.images.Lock() }
-func (l serverImages) Unlock() { l.s.images.Unlock() }
-func (l serverImages) Place(product, sha string, f *publish.File) error {
-	return l.s.placeImage(product, sha, f)
-}
-func (l serverImages) Remove(product, sha string) error {
-	return os.Remove(l.s.imagePath(product, sha))
+	return &publish.Publisher{DB: s.db, Images: s.images, MaxImageSize: s.cfg.MaxImageSize, Log: s.log.Error}
 }
 
 // form is what the multipart body held.
@@ -128,7 +111,7 @@ type form struct {
 	channel  string
 	manifest []byte
 	// image and factory are nil when the form had none.
-	image, factory *publish.File
+	image, factory *images.File
 }
 
 func (f *form) close() {
@@ -260,42 +243,31 @@ func (s *Server) readForm(r *http.Request, csrf string) (*form, error) {
 // errForgedForm is an admin upload without the session's CSRF token as its first field.
 var errForgedForm = fail(http.StatusForbidden, "forbidden", "the form didn't come from this site's own page")
 
-// receive writes a file field of at most limit bytes to a temporary file. An empty one with no
-// file name is a browser's file field with no file chosen, and counts as none (nil). The file is
-// returned with an error too, so the form's close removes it.
-func (s *Server) receive(part *multipart.Part, what string, limit int64) (*publish.File, error) {
-	dir := filepath.Join(s.cfg.DataDir, "images", ".incoming")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, err
-	}
-	var rnd [8]byte
-	rand.Read(rnd[:])
-	tmp, err := os.OpenFile(filepath.Join(dir, hex.EncodeToString(rnd[:])), os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return nil, err
-	}
-	f := &publish.File{Temp: tmp}
-	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(tmp, h), io.LimitReader(part, limit+1))
-	if err != nil {
-		return f, s.bodyError(err)
-	}
-	if n > limit {
+// receive receives a file field of at most limit bytes. An empty one with no file name is a
+// browser's file field with no file chosen, and counts as none (nil). The file is returned with
+// an error too, so the form's close removes it.
+func (s *Server) receive(part *multipart.Part, what string, limit int64) (*images.File, error) {
+	f, err := s.images.Receive(part, limit)
+	switch {
+	case errors.Is(err, images.ErrTooLarge):
 		return f, fail(http.StatusRequestEntityTooLarge, "too-large", "the %s is over %d bytes", what, limit)
+	case err != nil && f != nil:
+		return f, s.bodyError(err)
+	case err != nil:
+		return nil, err
 	}
-	if n == 0 && part.FileName() == "" {
+	if f.Size == 0 && part.FileName() == "" {
 		f.Discard()
 		return nil, nil
 	}
-	if n == 0 {
+	if f.Size == 0 {
 		code := "image-mismatch"
 		if what != "image" {
 			code = "factory-invalid"
 		}
 		return f, fail(http.StatusBadRequest, code, "the %s is empty", what)
 	}
-	f.Size, f.SHA256 = n, hex.EncodeToString(h.Sum(nil))
-	return f, tmp.Sync()
+	return f, nil
 }
 
 func (s *Server) bodyError(err error) error {
@@ -304,32 +276,4 @@ func (s *Server) bodyError(err error) error {
 		return fail(http.StatusRequestEntityTooLarge, "too-large", "the upload is over %d bytes", tooBig.Limit)
 	}
 	return fail(http.StatusBadRequest, "form-invalid", "reading the form: %v", err)
-}
-
-// placeImage puts an uploaded image or factory image at images/<product>/<sha256>.bin. A file with
-// that name is already the same bytes, so it's kept. Without an upload, the file must be there.
-func (s *Server) placeImage(product, sha string, f *publish.File) error {
-	target := s.imagePath(product, sha)
-	if f == nil {
-		if _, err := os.Stat(target); err != nil {
-			return fmt.Errorf("image %s/%s is in the database but not on disk: %w", product, sha, err)
-		}
-		return nil
-	}
-	if _, err := os.Stat(target); err == nil {
-		return nil
-	}
-	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
-		return err
-	}
-	if err := os.Rename(f.Temp.Name(), target); err != nil {
-		return err
-	}
-	f.Temp.Close()
-	f.Temp = nil
-	if d, err := os.Open(filepath.Dir(target)); err == nil {
-		d.Sync()
-		d.Close()
-	}
-	return nil
 }

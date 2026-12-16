@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -451,9 +450,8 @@ func (s *Server) releasePage(w http.ResponseWriter, r *http.Request) {
 	a, errA := manifest.ParseSemVer(rel.Version)
 	b, errB := manifest.ParseSemVer(cur.Version)
 	d.Older = errA == nil && errB == nil && manifest.Compare(a, b) < 0
-	var users int
-	if err := s.db.QueryRowContext(r.Context(), `SELECT count(*) FROM releases WHERE product_id = ? AND sha256 = ?`,
-		p.ID, rel.SHA256).Scan(&users); err != nil {
+	users, err := store.ImageUsers(r.Context(), s.db, p.ID, rel.SHA256)
+	if err != nil {
 		s.pageError(w, r, sess, err)
 		return
 	}
@@ -509,7 +507,7 @@ func (s *Server) deleteRelease(w http.ResponseWriter, r *http.Request) {
 			s.beforeImageRemoval()
 		}
 		// The database no longer knows the image, so a file left behind only takes space.
-		if err := os.Remove(s.imagePath(p.Name, sha)); err != nil {
+		if err := s.images.Remove(p.Name, sha); err != nil {
 			s.log.Error("removing an unused image", "product", p.Name, "sha256", sha, "error", err.Error())
 		}
 		return nil

@@ -38,6 +38,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/richarddeweerd/esp-manager-server/internal/config"
+	"github.com/richarddeweerd/esp-manager-server/internal/images"
 	"github.com/richarddeweerd/esp-manager-server/internal/password"
 	"github.com/richarddeweerd/esp-manager-server/internal/server"
 	"github.com/richarddeweerd/esp-manager-server/internal/store"
@@ -162,16 +163,19 @@ func serve(ctx context.Context, e env) int {
 		fmt.Fprintf(e.stderr, "esp-manager-server: %v\n", err)
 		return exitConfig
 	}
-	for _, dir := range []string{cfg.DataDir, filepath.Join(cfg.DataDir, "images"),
-		filepath.Join(cfg.DataDir, "acme")} {
+	for _, dir := range []string{cfg.DataDir, filepath.Join(cfg.DataDir, "acme")} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			fmt.Fprintf(e.stderr, "esp-manager-server: %v (is the volume at %s writable by user %d?)\n",
 				err, cfg.DataDir, os.Getuid())
 			return exitFailed
 		}
 	}
-	// Uploads that were being received when the server last stopped.
-	os.RemoveAll(filepath.Join(cfg.DataDir, "images", ".incoming"))
+	// The images folder, without the uploads that were being received when the server last stopped.
+	if err := images.New(cfg.DataDir).Prepare(); err != nil {
+		fmt.Fprintf(e.stderr, "esp-manager-server: %v (is the volume at %s writable by user %d?)\n",
+			err, cfg.DataDir, os.Getuid())
+		return exitFailed
+	}
 	db, err := store.Open(ctx, filepath.Join(cfg.DataDir, "server.db"), cfg.JournalMode)
 	if err != nil {
 		fmt.Fprintf(e.stderr, "esp-manager-server: opening the database: %v\n", err)

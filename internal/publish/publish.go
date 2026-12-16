@@ -11,11 +11,11 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
 	"strings"
 	"sync"
 
 	"github.com/richarddeweerd/esp-manager-server/internal/factory"
+	"github.com/richarddeweerd/esp-manager-server/internal/images"
 	"github.com/richarddeweerd/esp-manager-server/internal/manifest"
 	"github.com/richarddeweerd/esp-manager-server/internal/store"
 )
@@ -35,29 +35,13 @@ func Refuse(status int, code, format string, args ...any) *Refusal {
 	return &Refusal{Status: status, Code: code, Message: fmt.Sprintf(format, args...)}
 }
 
-// File is an uploaded file, hashed and kept in a temporary file until it's placed or discarded.
-type File struct {
-	Temp   *os.File
-	Size   int64
-	SHA256 string
-}
-
-// Discard removes the temporary file, unless it was placed.
-func (f *File) Discard() {
-	if f != nil && f.Temp != nil {
-		f.Temp.Close()
-		os.Remove(f.Temp.Name())
-		f.Temp = nil
-	}
-}
-
 // Library is where images are kept. Publish holds its lock while it places files and stores the
 // release, so a file isn't removed while a release that uses it is being stored.
 type Library interface {
 	sync.Locker
 	// Place keeps the uploaded file f as the product's image with that SHA-256; a nil f means
 	// the image must be there already. The caller holds the lock.
-	Place(product, sha string, f *File) error
+	Place(product, sha string, f *images.File) error
 	// Remove removes the product's image with that SHA-256. The caller holds the lock.
 	Remove(product, sha string) error
 }
@@ -70,7 +54,7 @@ type Upload struct {
 	Manifest []byte
 	// Image and Factory are the image and factory image; nil when the form had none. An upload
 	// without an image publishes one the product has already, to promote a release.
-	Image, Factory *File
+	Image, Factory *images.File
 	// Allows reports whether the sender may publish on a channel; nil allows all.
 	Allows func(channel string) bool
 	// Actor is who sent it, for the audit log.
@@ -279,7 +263,7 @@ func conflictRefusal(c *store.Conflict, version, channel string) *Refusal {
 
 // checkFactory checks an uploaded factory image against the Manifest, and returns what to store
 // for it, or nil when the upload had none.
-func checkFactory(f *File, m *manifest.Manifest) (*store.FactoryImage, error) {
+func checkFactory(f *images.File, m *manifest.Manifest) (*store.FactoryImage, error) {
 	if f == nil {
 		return nil, nil
 	}

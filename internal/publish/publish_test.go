@@ -18,6 +18,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/richarddeweerd/esp-manager-server/internal/images"
 	"github.com/richarddeweerd/esp-manager-server/internal/manifest"
 	"github.com/richarddeweerd/esp-manager-server/internal/store"
 )
@@ -31,7 +32,7 @@ type memLibrary struct {
 	removed []string
 }
 
-func (l *memLibrary) Place(product, sha string, f *File) error {
+func (l *memLibrary) Place(product, sha string, f *images.File) error {
 	if f == nil {
 		if !l.files[product+"/"+sha] {
 			return errors.New("missing " + sha)
@@ -97,14 +98,14 @@ func (f *fixture) manifest(version, image, channel string, extra map[string]any)
 }
 
 // file makes an uploaded file holding content.
-func (f *fixture) file(content string) *File {
+func (f *fixture) file(content string) *images.File {
 	tmp, err := os.CreateTemp(f.t.TempDir(), "upload")
 	if err != nil {
 		f.t.Fatal(err)
 	}
 	tmp.WriteString(content)
 	sum := sha256.Sum256([]byte(content))
-	return &File{Temp: tmp, Size: int64(len(content)), SHA256: hex.EncodeToString(sum[:])}
+	return &images.File{Temp: tmp, Size: int64(len(content)), SHA256: hex.EncodeToString(sum[:])}
 }
 
 func (f *fixture) publish(channel, version, image string, extra map[string]any, withImage bool) (*Result, error) {
